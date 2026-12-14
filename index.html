@@ -1,0 +1,2682 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>華語數位備課系統｜八合一文藝書卷備課案頭</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Noto Serif TC & Noto Sans TC & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Sans+TC:wght@400;500;600;700&amp;family=Noto+Serif+TC:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            serif: ['"Noto Serif TC"', 'Georgia', 'serif'],
+            sans: ['"Noto Sans TC"', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          },
+          colors: {
+            xuan: {
+              50: '#FAF8F3',
+              100: '#F7F3EB',
+              200: '#ECE4D4',
+              300: '#DDD1BA',
+              400: '#C4B395',
+            },
+            ink: {
+              900: '#23201C',
+              700: '#3E3933',
+              500: '#686157',
+              400: '#8C8478',
+            },
+            celadon: {
+              50: '#EFF5F3',
+              100: '#DCE9E5',
+              600: '#385E54',
+              700: '#2A4840',
+              800: '#1E352F',
+            },
+            vermilion: {
+              50: '#FBF2F0',
+              100: '#F5E1DC',
+              600: '#B83B2A',
+              700: '#942E20',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* 宣紙纖維底紋與書卷邊框質感 */
+    body {
+      background-color: #F7F3EB;
+      background-image:
+        radial-gradient(rgba(35, 32, 28, 0.032) 1px, transparent 0),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.4), rgba(236, 228, 212, 0.25));
+      background-size: 24px 24px, 100% 100%;
+    }
+
+    .scroll-card {
+      box-shadow:
+        0 1px 3px rgba(35, 32, 28, 0.045),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+    }
+
+    .vertical-seal {
+      writing-mode: vertical-rl;
+      letter-spacing: 0.16em;
+    }
+
+    /* 書卷側邊裝飾線 */
+    .scroll-border-left {
+      border-left: 3px double #C4B395;
+    }
+
+    /* 細緻捲軸樣式 */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #CFC2A8;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #F2ECE0;
+    }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:"Noto Sans TC", Inter, -apple-system, BlinkMacSystemFont, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.relative{position:relative}.sticky{position:sticky}.bottom-5{bottom:1.25rem}.right-5{right:1.25rem}.top-0{top:0px}.z-40{z-index:40}.z-50{z-index:50}.mx-auto{margin-left:auto;margin-right:auto}.my-auto{margin-top:auto;margin-bottom:auto}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mt-1{margin-top:0.25rem}.mt-3{margin-top:0.75rem}.mt-6{margin-top:1.5rem}.mt-8{margin-top:2rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-2{height:0.5rem}.h-4{height:1rem}.h-16{height:4rem}.max-h-\[500px\]{max-height:500px}.min-h-screen{min-height:100vh}.min-h-\[300px\]{min-height:300px}.w-2{width:0.5rem}.w-4{width:1rem}.w-full{width:100%}.w-16{width:4rem}.max-w-3xl{max-width:48rem}.max-w-7xl{max-width:80rem}.max-w-xl{max-width:36rem}.shrink-0{flex-shrink:0}.flex-grow{flex-grow:1}.border-collapse{border-collapse:collapse}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.items-stretch{align-items:stretch}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-5{gap:1.25rem}.gap-6{gap:1.5rem}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.space-y-9 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(2.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(2.25rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-xuan-200 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(236 228 212 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.whitespace-pre-wrap{white-space:pre-wrap}.break-words{overflow-wrap:break-word}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-xl{border-radius:0.75rem}.rounded-r-md{border-top-right-radius:0.375rem;border-bottom-right-radius:0.375rem}.rounded-r-xl{border-top-right-radius:0.75rem;border-bottom-right-radius:0.75rem}.rounded-r-lg{border-top-right-radius:0.5rem;border-bottom-right-radius:0.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-l-2{border-left-width:2px}.border-l-4{border-left-width:4px}.border-t{border-top-width:1px}.border-celadon-600{--tw-border-opacity:1;border-color:rgb(56 94 84 / var(--tw-border-opacity, 1))}.border-celadon-600\/20{border-color:rgb(56 94 84 / 0.2)}.border-celadon-600\/30{border-color:rgb(56 94 84 / 0.3)}.border-celadon-600\/40{border-color:rgb(56 94 84 / 0.4)}.border-ink-700{--tw-border-opacity:1;border-color:rgb(62 57 51 / var(--tw-border-opacity, 1))}.border-vermilion-600{--tw-border-opacity:1;border-color:rgb(184 59 42 / var(--tw-border-opacity, 1))}.border-vermilion-600\/25{border-color:rgb(184 59 42 / 0.25)}.border-vermilion-600\/30{border-color:rgb(184 59 42 / 0.3)}.border-vermilion-600\/40{border-color:rgb(184 59 42 / 0.4)}.border-xuan-200{--tw-border-opacity:1;border-color:rgb(236 228 212 / var(--tw-border-opacity, 1))}.border-xuan-300{--tw-border-opacity:1;border-color:rgb(221 209 186 / var(--tw-border-opacity, 1))}.bg-celadon-50{--tw-bg-opacity:1;background-color:rgb(239 245 243 / var(--tw-bg-opacity, 1))}.bg-celadon-600{--tw-bg-opacity:1;background-color:rgb(56 94 84 / var(--tw-bg-opacity, 1))}.bg-emerald-400{--tw-bg-opacity:1;background-color:rgb(52 211 153 / var(--tw-bg-opacity, 1))}.bg-ink-900{--tw-bg-opacity:1;background-color:rgb(35 32 28 / var(--tw-bg-opacity, 1))}.bg-vermilion-50{--tw-bg-opacity:1;background-color:rgb(251 242 240 / var(--tw-bg-opacity, 1))}.bg-vermilion-50\/60{background-color:rgb(251 242 240 / 0.6)}.bg-vermilion-50\/70{background-color:rgb(251 242 240 / 0.7)}.bg-vermilion-600{--tw-bg-opacity:1;background-color:rgb(184 59 42 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/80{background-color:rgb(255 255 255 / 0.8)}.bg-white\/85{background-color:rgb(255 255 255 / 0.85)}.bg-xuan-100{--tw-bg-opacity:1;background-color:rgb(247 243 235 / var(--tw-bg-opacity, 1))}.bg-xuan-200{--tw-bg-opacity:1;background-color:rgb(236 228 212 / var(--tw-bg-opacity, 1))}.bg-xuan-200\/70{background-color:rgb(236 228 212 / 0.7)}.bg-xuan-50{--tw-bg-opacity:1;background-color:rgb(250 248 243 / var(--tw-bg-opacity, 1))}.bg-xuan-50\/90{background-color:rgb(250 248 243 / 0.9)}.bg-xuan-50\/95{background-color:rgb(250 248 243 / 0.95)}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.py-7{padding-top:1.75rem;padding-bottom:1.75rem}.py-4{padding-top:1rem;padding-bottom:1rem}.pb-1{padding-bottom:0.25rem}.pb-2\.5{padding-bottom:0.625rem}.pb-3{padding-bottom:0.75rem}.pb-4{padding-bottom:1rem}.pb-6{padding-bottom:1.5rem}.pl-4{padding-left:1rem}.pt-1{padding-top:0.25rem}.pt-2\.5{padding-top:0.625rem}.pt-6{padding-top:1.5rem}.pt-4{padding-top:1rem}.text-left{text-align:left}.text-center{text-align:center}.font-sans{font-family:"Noto Sans TC", Inter, -apple-system, BlinkMacSystemFont, sans-serif}.font-serif{font-family:"Noto Serif TC", Georgia, serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-4xl{font-size:2.25rem;line-height:2.5rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.leading-none{line-height:1}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.tracking-wider{letter-spacing:0.05em}.tracking-widest{letter-spacing:0.1em}.tracking-wide{letter-spacing:0.025em}.text-ink-900{--tw-text-opacity:1;color:rgb(35 32 28 / var(--tw-text-opacity, 1))}.text-celadon-600{--tw-text-opacity:1;color:rgb(56 94 84 / var(--tw-text-opacity, 1))}.text-celadon-700{--tw-text-opacity:1;color:rgb(42 72 64 / var(--tw-text-opacity, 1))}.text-ink-400{--tw-text-opacity:1;color:rgb(140 132 120 / var(--tw-text-opacity, 1))}.text-ink-500{--tw-text-opacity:1;color:rgb(104 97 87 / var(--tw-text-opacity, 1))}.text-ink-700{--tw-text-opacity:1;color:rgb(62 57 51 / var(--tw-text-opacity, 1))}.text-vermilion-600{--tw-text-opacity:1;color:rgb(184 59 42 / var(--tw-text-opacity, 1))}.text-vermilion-700{--tw-text-opacity:1;color:rgb(148 46 32 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-xuan-50{--tw-text-opacity:1;color:rgb(250 248 243 / var(--tw-text-opacity, 1))}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.shadow-inner{--tw-shadow:inset 0 2px 4px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:inset 0 2px 4px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.selection\:bg-celadon-100 *::selection{--tw-bg-opacity:1;background-color:rgb(220 233 229 / var(--tw-bg-opacity, 1))}.selection\:text-celadon-800 *::selection{--tw-text-opacity:1;color:rgb(30 53 47 / var(--tw-text-opacity, 1))}.selection\:bg-celadon-100::selection{--tw-bg-opacity:1;background-color:rgb(220 233 229 / var(--tw-bg-opacity, 1))}.selection\:text-celadon-800::selection{--tw-text-opacity:1;color:rgb(30 53 47 / var(--tw-text-opacity, 1))}.hover\:-translate-y-0\.5:hover{--tw-translate-y:-0.125rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.hover\:border-celadon-600:hover{--tw-border-opacity:1;border-color:rgb(56 94 84 / var(--tw-border-opacity, 1))}.hover\:border-vermilion-600:hover{--tw-border-opacity:1;border-color:rgb(184 59 42 / var(--tw-border-opacity, 1))}.hover\:bg-celadon-700:hover{--tw-bg-opacity:1;background-color:rgb(42 72 64 / var(--tw-bg-opacity, 1))}.hover\:bg-vermilion-100:hover{--tw-bg-opacity:1;background-color:rgb(245 225 220 / var(--tw-bg-opacity, 1))}.hover\:bg-vermilion-700:hover{--tw-bg-opacity:1;background-color:rgb(148 46 32 / var(--tw-bg-opacity, 1))}.hover\:bg-xuan-200:hover{--tw-bg-opacity:1;background-color:rgb(236 228 212 / var(--tw-bg-opacity, 1))}.hover\:underline:hover{-webkit-text-decoration-line:underline;text-decoration-line:underline}.focus\:border-celadon-600:focus{--tw-border-opacity:1;border-color:rgb(56 94 84 / var(--tw-border-opacity, 1))}.focus\:border-vermilion-600:focus{--tw-border-opacity:1;border-color:rgb(184 59 42 / var(--tw-border-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.group:hover .group-hover\:bg-vermilion-600{--tw-bg-opacity:1;background-color:rgb(184 59 42 / var(--tw-bg-opacity, 1))}.group:hover .group-hover\:text-celadon-700{--tw-text-opacity:1;color:rgb(42 72 64 / var(--tw-text-opacity, 1))}.group:hover .group-hover\:text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}@media (min-width: 640px){.sm\:block{display:block}.sm\:w-56{width:14rem}.sm\:w-auto{width:auto}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:items-end{align-items:flex-end}.sm\:items-baseline{align-items:baseline}.sm\:p-10{padding:2.5rem}.sm\:p-5{padding:1.25rem}.sm\:p-7{padding:1.75rem}.sm\:p-8{padding:2rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:py-9{padding-top:2.25rem;padding-bottom:2.25rem}.sm\:pl-6{padding-left:1.5rem}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}.sm\:text-xs{font-size:0.75rem;line-height:1rem}.sm\:text-4xl{font-size:2.25rem;line-height:2.5rem}}@media (min-width: 768px){.md\:col-span-2{grid-column:span 2 / span 2}.md\:inline-block{display:inline-block}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:col-span-2{grid-column:span 2 / span 2}.lg\:col-span-5{grid-column:span 5 / span 5}.lg\:col-span-6{grid-column:span 6 / span 6}.lg\:col-span-7{grid-column:span 7 / span 7}.lg\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.lg\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.lg\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.lg\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.lg\:flex-row{flex-direction:row}.lg\:items-center{align-items:center}.lg\:px-8{padding-left:2rem;padding-right:2rem}}</style></head>
+<body class="text-ink-900 font-sans antialiased min-h-screen flex flex-col selection:bg-celadon-100 selection:text-celadon-800">
+
+  <!-- 頂部書卷頁首與全局操作列 -->
+  <header class="border-b border-xuan-300 bg-xuan-50/95 backdrop-blur-xs sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <!-- 左側：朱砂印章與系統標題 -->
+        <button type="button" onclick="switchView('home')" class="flex items-center gap-3 text-left group">
+          <span aria-hidden="true" class="shrink-0 select-none border-2 border-vermilion-600 bg-vermilion-50 text-vermilion-600 font-serif font-bold text-[11px] px-1 py-1.5 rounded-xs leading-none vertical-seal group-hover:bg-vermilion-600 group-hover:text-white transition-colors">
+            備課雅集
+          </span>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-serif text-lg sm:text-xl font-bold tracking-wider text-ink-900 group-hover:text-celadon-700 transition-colors">
+                華語數位備課系統
+              </span>
+              <span class="hidden md:inline-block text-xs px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20 font-medium">
+                八合一整合案頭
+              </span>
+            </div>
+            <p class="text-[11px] sm:text-xs text-ink-500 hidden sm:block">
+              TCFL Digital Preparation Hub · 語料分級、簡報提示詞、交際任務與自創教學工具
+            </p>
+          </div>
+        </button>
+
+        <!-- 右側：返回總覽與一鍵下載完整 index.html -->
+        <div class="flex items-center gap-2">
+          <button type="button" id="btn-back-home" onclick="switchView('home')" class="hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-700 border border-xuan-300 transition-colors">
+            <span>←</span>
+            <span>全卷總覽</span>
+          </button>
+
+          <button type="button" onclick="downloadCompleteIndexHTML()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs sm:text-sm font-medium bg-vermilion-600 hover:bg-vermilion-700 text-white shadow-xs transition-colors">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+            </svg>
+            <span>下載完整 index.html</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 快捷工具分頁導覽列（支援桌面與手機橫向滑動） -->
+      <nav aria-label="備課工具快速切換" class="mt-3 pt-2.5 border-t border-xuan-200 flex items-center gap-1.5 overflow-x-auto pb-1">
+        <button type="button" data-nav="home" onclick="switchView('home')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-ink-900 text-xuan-50 transition-colors">
+          全卷總覽
+        </button>
+        <button type="button" data-nav="tool1" onclick="switchView('tool1')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 text-ink-700 hover:bg-xuan-200 transition-colors">
+          01｜TBCL語料比對
+        </button>
+        <button type="button" data-nav="tool2" onclick="switchView('tool2')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 text-ink-700 hover:bg-xuan-200 transition-colors">
+          02｜生詞簡報提示詞
+        </button>
+        <button type="button" data-nav="tool3" onclick="switchView('tool3')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 text-ink-700 hover:bg-xuan-200 transition-colors">
+          03｜語法點提示詞
+        </button>
+        <button type="button" data-nav="tool4" onclick="switchView('tool4')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 text-ink-700 hover:bg-xuan-200 transition-colors">
+          04｜表徵圖影提示詞
+        </button>
+        <button type="button" data-nav="tool5" onclick="switchView('tool5')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 text-ink-700 hover:bg-xuan-200 transition-colors">
+          05｜資訊差工作單
+        </button>
+        <button type="button" data-nav="tool6" onclick="switchView('tool6')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25 hover:bg-vermilion-100 transition-colors">
+          06｜【自創A】即時簡報生成
+        </button>
+        <button type="button" data-nav="tool7" onclick="switchView('tool7')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25 hover:bg-vermilion-100 transition-colors">
+          07｜【自創B】漢字部件字源
+        </button>
+        <button type="button" data-nav="tool8" onclick="switchView('tool8')" class="nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25 hover:bg-vermilion-100 transition-colors">
+          08｜【自創C】台灣日常語用
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 主內容舞台 -->
+  <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
+
+    <!-- ==================== 視圖 0：全卷總覽首頁 ==================== -->
+    <section id="view-home" class="tool-view space-y-9">
+      <!-- 書卷卷首引言框 -->
+      <div class="bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 sm:p-8 relative overflow-hidden">
+        <div class="max-w-3xl scroll-border-left pl-4 sm:pl-6">
+          <div class="flex items-center gap-2 text-xs text-vermilion-600 font-semibold tracking-widest mb-2">
+            <span>卷首序言</span>
+            <span>·</span>
+            <span>SINGLE-FILE OFFLINE &amp; GITHUB PAGES READY</span>
+          </div>
+          <h1 class="font-serif text-2xl sm:text-3xl font-bold text-ink-900 mb-3 leading-snug">
+            依循華語課堂備課脈絡，整合八項數位教學利器
+          </h1>
+          <p class="text-sm sm:text-base text-ink-700 leading-relaxed mb-4">
+            本系統將「語料分級檢核、詞彙句型提示詞、多模態視覺表徵、交際資訊差任務」與三項針對華語教學現場痛點研發的「自創輔助工具」匯聚於同一案頭。點選下方任一卷冊卡片即可直接進入操作，無需跳轉外部頁面。
+          </p>
+          <div class="flex flex-wrap items-center gap-2 text-xs text-ink-500">
+            <span class="px-2.5 py-1 rounded-md bg-xuan-100 border border-xuan-300">點擊卡片直接開啟工具</span>
+            <span class="px-2.5 py-1 rounded-md bg-xuan-100 border border-xuan-300">支援一鍵複製與 .txt 講稿匯出</span>
+            <span class="px-2.5 py-1 rounded-md bg-xuan-100 border border-xuan-300">右上角可下載單檔 index.html 部署</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 卷一至卷三：五項基礎備課工具 -->
+      <div class="space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2.5 border-b border-xuan-300">
+          <div class="flex items-center gap-2.5">
+            <span class="font-serif text-xs font-semibold px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">
+              上卷 · 基礎備課五式
+            </span>
+            <h2 class="font-serif text-xl font-bold text-ink-900">語料檢核、語言點建構與交際任務</h2>
+          </div>
+          <p class="text-xs sm:text-sm text-ink-500">涵蓋詞彙分級、簡報提示詞、視覺表徵與雙向口說任務單</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <!-- 卡片 01 -->
+          <article class="bg-xuan-50 scroll-card border border-xuan-300 hover:border-celadon-600 rounded-xl p-5 flex flex-col justify-between transition-all hover:-translate-y-0.5">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-xuan-200">
+                <span class="font-serif text-sm font-bold text-ink-400">No.01</span>
+                <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">語料分級檢核</span>
+              </div>
+              <h3 class="font-serif text-lg font-bold text-ink-900 mb-2">教材與 TBCL 等級比對資料庫</h3>
+              <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                直接串接國家教育研究院《臺灣華語文能力基準》(TBCL) 詞彙分級檢核系統，並內建一至七級詞彙量與教學對照表。
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              <div class="text-xs px-3 py-2 rounded-r-md border-l-2 border-celadon-600 bg-xuan-100 text-ink-700">
+                備課起手式：確認文本生詞密度與學習者 i+1 可理解輸入。
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="switchView('tool1')" class="py-2 px-3 rounded-lg text-xs sm:text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+                  開啟分級對照
+                </button>
+                <a href="https://coct.naer.edu.tw/edit.jsp" target="_blank" rel="noopener noreferrer" class="py-2 px-3 rounded-lg text-xs sm:text-sm font-medium bg-xuan-100 hover:bg-xuan-200 text-celadon-700 border border-celadon-600/30 text-center transition-colors">
+                  國教院官網 ↗
+                </a>
+              </div>
+            </div>
+          </article>
+
+          <!-- 卡片 02 -->
+          <article class="bg-xuan-50 scroll-card border border-xuan-300 hover:border-celadon-600 rounded-xl p-5 flex flex-col justify-between transition-all hover:-translate-y-0.5">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-xuan-200">
+                <span class="font-serif text-sm font-bold text-ink-400">No.02</span>
+                <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">詞彙教學設計</span>
+              </div>
+              <h3 class="font-serif text-lg font-bold text-ink-900 mb-2">生詞簡報製作提示詞生成器</h3>
+              <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                輸入目標生詞、TBCL 等級、學生母語背景與簡報風格，自動生成包含拼音／注音、詞性、搭配詞、分級例句與課堂檢核問答的結構化提示詞。
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              <div class="text-xs px-3 py-2 rounded-r-md border-l-2 border-celadon-600 bg-xuan-100 text-ink-700">
+                教學邏輯：音形義三維連結，以語塊搭配取代孤立單字背誦。
+              </div>
+              <button type="button" onclick="switchView('tool2')" class="w-full py-2 px-4 rounded-lg text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+                開啟生詞提示詞工具 →
+              </button>
+            </div>
+          </article>
+
+          <!-- 卡片 03 -->
+          <article class="bg-xuan-50 scroll-card border border-xuan-300 hover:border-celadon-600 rounded-xl p-5 flex flex-col justify-between transition-all hover:-translate-y-0.5">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-xuan-200">
+                <span class="font-serif text-sm font-bold text-ink-400">No.03</span>
+                <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">語法句型建構</span>
+              </div>
+              <h3 class="font-serif text-lg font-bold text-ink-900 mb-2">語法點簡報製作提示詞生成器</h3>
+              <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                針對「把字句、越來越…、連…都…」等重點語法，自動產出情境導入、結構公式、肯定／否定／疑問變換、母語偏誤對比與階梯式練習指令。
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              <div class="text-xs px-3 py-2 rounded-r-md border-l-2 border-celadon-600 bg-xuan-100 text-ink-700">
+                教學邏輯：依循 PPP 教學節奏（情境呈現 → 操練 → 交際產出）。
+              </div>
+              <button type="button" onclick="switchView('tool3')" class="w-full py-2 px-4 rounded-lg text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+                開啟語法提示詞工具 →
+              </button>
+            </div>
+          </article>
+
+          <!-- 卡片 04 -->
+          <article class="bg-xuan-50 scroll-card border border-xuan-300 hover:border-celadon-600 rounded-xl p-5 flex flex-col justify-between transition-all hover:-translate-y-0.5">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-xuan-200">
+                <span class="font-serif text-sm font-bold text-ink-400">No.04</span>
+                <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">多模態視覺</span>
+              </div>
+              <h3 class="font-serif text-lg font-bold text-ink-900 mb-2">生詞示意表徵圖／影片提示詞生成器</h3>
+              <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                專為 Midjourney / Imagen 靜態繪圖與 Veo / Runway 動態短片設計，排除文字亂碼與文化誤植，生成單一焦點、直觀易懂的華語視覺提示詞。
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              <div class="text-xs px-3 py-2 rounded-r-md border-l-2 border-celadon-600 bg-xuan-100 text-ink-700">
+                教學邏輯：雙重編碼理論（Dual Coding），以圖像降低媒介語依賴。
+              </div>
+              <button type="button" onclick="switchView('tool4')" class="w-full py-2 px-4 rounded-lg text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+                開啟表徵圖影工具 →
+              </button>
+            </div>
+          </article>
+
+          <!-- 卡片 05 -->
+          <article class="bg-xuan-50 scroll-card border border-xuan-300 hover:border-celadon-600 rounded-xl p-5 flex flex-col justify-between transition-all hover:-translate-y-0.5 md:col-span-2 lg:col-span-2">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-xuan-200">
+                <span class="font-serif text-sm font-bold text-ink-400">No.05</span>
+                <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">交際式任務活動</span>
+              </div>
+              <h3 class="font-serif text-lg font-bold text-ink-900 mb-2">Information Gap 資訊差工作單生成器</h3>
+              <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                選定真實交際情境（餐廳點餐與飲食禁忌、租屋看房條件比對、捷運轉乘與約會時間、週末旅遊行程協調），一鍵產出資訊互補的 Student A 與 Student B 學習單及核對問答題。
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              <div class="text-xs px-3 py-2 rounded-r-md border-l-2 border-celadon-600 bg-xuan-100 text-ink-700">
+                教學邏輯：溝通式教學法（CLT），創造真實資訊缺口以驅動學生雙向提問與協商。
+              </div>
+              <button type="button" onclick="switchView('tool5')" class="w-full sm:w-auto py-2 px-6 rounded-lg text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+                開啟資訊差工作單生成器 →
+              </button>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <!-- 卷四：三項自創華語教學輔助工具 -->
+      <div class="space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2.5 border-b border-vermilion-600/30">
+          <div class="flex items-center gap-2.5">
+            <span class="font-serif text-xs font-semibold px-2 py-0.5 rounded-xs bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25">
+              下卷 · 自創教學三利器
+            </span>
+            <h2 class="font-serif text-xl font-bold text-ink-900">針對教學現場痛點自主設計之互動工具</h2>
+          </div>
+          <p class="text-xs sm:text-sm text-ink-500">直接產出可翻頁簡報、漢字部件拆解與台灣道地語用對照</p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <!-- 自創 A：工具 06 -->
+          <article class="bg-xuan-50 scroll-card border border-vermilion-600/40 hover:border-vermilion-600 rounded-xl p-5 flex flex-col justify-between transition-all hover:-translate-y-0.5">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-xuan-200">
+                <span class="font-serif text-sm font-bold text-vermilion-600">No.06 · 自創 A</span>
+                <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25">簡報直出系統</span>
+              </div>
+              <h3 class="font-serif text-lg font-bold text-ink-900 mb-2">華語教學簡報即時生成器</h3>
+              <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                輸入單元主題、TBCL 程度、核心生詞與重點語法後，立即在網頁上生成 5 頁完整課堂投影片（封面目標、暖身導入、生詞解析、語法與偏誤、口說任務），支援左右翻頁與每頁教師講稿備忘。
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              <div class="text-xs px-3 py-2 rounded-r-md border-l-2 border-vermilion-600 bg-vermilion-50/60 text-ink-700">
+                創新亮點：免外部貼上，直接在備課系統內預覽投影片與講稿。
+              </div>
+              <button type="button" onclick="switchView('tool6')" class="w-full py-2 px-4 rounded-lg text-sm font-medium bg-vermilion-600 hover:bg-vermilion-700 text-white transition-colors">
+                啟動即時簡報生成器 →
+              </button>
+            </div>
+          </article>
+
+          <!-- 自創 B：工具 07 -->
+          <article class="bg-xuan-50 scroll-card border border-vermilion-600/40 hover:border-vermilion-600 rounded-xl p-5 flex flex-col justify-between transition-all hover:-translate-y-0.5">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-xuan-200">
+                <span class="font-serif text-sm font-bold text-vermilion-600">No.07 · 自創 B</span>
+                <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25">漢字教學支架</span>
+              </div>
+              <h3 class="font-serif text-lg font-bold text-ink-900 mb-2">漢字部件拆解與字源記憶助手</h3>
+              <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                專為非漢字圈學習者設計。輸入正體漢字（內建「休、明、好、聽、謝、想」等經典範例或任意常用字），自動解析間架結構、形旁義符與聲旁線索，並提供故事記憶口訣。
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              <div class="text-xs px-3 py-2 rounded-r-md border-l-2 border-vermilion-600 bg-vermilion-50/60 text-ink-700">
+                創新亮點：破解外籍生「把漢字當成無意義線條死背」的識字瓶頸。
+              </div>
+              <button type="button" onclick="switchView('tool7')" class="w-full py-2 px-4 rounded-lg text-sm font-medium bg-vermilion-600 hover:bg-vermilion-700 text-white transition-colors">
+                啟動漢字部件字源助手 →
+              </button>
+            </div>
+          </article>
+
+          <!-- 自創 C：工具 08 -->
+          <article class="bg-xuan-50 scroll-card border border-vermilion-600/40 hover:border-vermilion-600 rounded-xl p-5 flex flex-col justify-between transition-all hover:-translate-y-0.5">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-xuan-200">
+                <span class="font-serif text-sm font-bold text-vermilion-600">No.08 · 自創 C</span>
+                <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25">在地語用教練</span>
+              </div>
+              <h3 class="font-serif text-lg font-bold text-ink-900 mb-2">台灣日常語用與情境對話教練</h3>
+              <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                聚焦課本與真實生活落差，針對委婉拒絕（我再看看／再說）、語氣詞（啦、喔、嘛、耶）、點餐超商應答與客套回應，產出「課本說法 vs. 台灣道地說法」對照與角色扮演腳本。
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              <div class="text-xs px-3 py-2 rounded-r-md border-l-2 border-vermilion-600 bg-vermilion-50/60 text-ink-700">
+                創新亮點：補足社會語用能力（Pragmatics），幫助學生聽懂台灣弦外之音。
+              </div>
+              <button type="button" onclick="switchView('tool8')" class="w-full py-2 px-4 rounded-lg text-sm font-medium bg-vermilion-600 hover:bg-vermilion-700 text-white transition-colors">
+                啟動台灣日常語用教練 →
+              </button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 工具 01：教材與 TBCL 等級比對資料庫 ==================== -->
+    <section id="view-tool1" class="tool-view hidden space-y-6">
+      <div class="bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 sm:p-8">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-5 pb-6 border-b border-xuan-200">
+          <div>
+            <span class="inline-block text-xs font-medium px-2.5 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20 mb-2">
+              工具 01｜語料分級與難度檢核
+            </span>
+            <h2 class="font-serif text-2xl sm:text-3xl font-bold text-ink-900 mb-2">
+              教材與 TBCL 等級比對資料庫
+            </h2>
+            <p class="text-sm sm:text-base text-ink-700 max-w-3xl leading-relaxed">
+              使用國家教育研究院《臺灣華語文能力基準》(TBCL) 詞彙分級檢核系統，貼上自編課文、對話或新聞改寫稿，即可精準判別每個詞彙所屬的級別與超綱詞比例。
+            </p>
+          </div>
+
+          <a href="https://coct.naer.edu.tw/edit.jsp" target="_blank" rel="noopener noreferrer" class="shrink-0 inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm sm:text-base font-medium bg-celadon-600 hover:bg-celadon-700 text-white shadow-sm transition-colors">
+            <span>前往國教院詞彙分級檢核系統</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+
+        <!-- 操作步驟與文本字數快篩 -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-6">
+          <div class="lg:col-span-5 space-y-4">
+            <h3 class="font-serif text-lg font-bold text-ink-900">備課檢核三步驟</h3>
+            <ol class="space-y-3 text-sm text-ink-700">
+              <li class="p-3.5 rounded-lg bg-white/80 border border-xuan-200">
+                <strong class="text-celadon-700 block mb-1">步驟一：整理待測課文或生詞表</strong>
+                先在右側「備課草稿預檢框」貼上課文，確認全形標點與繁體中文用字，並檢視總字數是否符合該堂課負荷。
+              </li>
+              <li class="p-3.5 rounded-lg bg-white/80 border border-xuan-200">
+                <strong class="text-celadon-700 block mb-1">步驟二：開啟國教院檢核平台</strong>
+                點擊上方「前往國教院詞彙分級檢核系統」，將文本貼入並執行「詞彙分級分析」。
+              </li>
+              <li class="p-3.5 rounded-lg bg-white/80 border border-xuan-200">
+                <strong class="text-celadon-700 block mb-1">步驟三：控管生詞密度（建議 5%～8%）</strong>
+                若超綱詞彙過多，可將篩出的超綱詞直接帶入本系統的「工具 02 生詞簡報提示詞」或「工具 06 即時簡報生成器」製作教學支架。
+              </li>
+            </ol>
+          </div>
+
+          <div class="lg:col-span-7 bg-white/85 border border-xuan-300 rounded-xl p-5 flex flex-col justify-between space-y-4">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <label for="t1-draft" class="font-serif text-base font-bold text-ink-900">待檢核課文草稿區（方便複製貼至國教院）</label>
+                <span id="t1-stats" class="text-xs font-medium text-celadon-700 bg-celadon-50 px-2.5 py-0.5 rounded-full">漢字數：43 字</span>
+              </div>
+              <textarea id="t1-draft" rows="5" oninput="updateT1Stats()" class="w-full p-3.5 bg-xuan-50 border border-xuan-300 rounded-lg text-sm text-ink-900 leading-relaxed focus:outline-none focus:border-celadon-600">週末我跟朋友預約了一家在捷運站附近的餐廳，沒想到臨時下雨，我們只好取消原本去公園散步的計畫。</textarea>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <button type="button" onclick="copyElementText('t1-draft', '課文草稿已複製，可直接貼至國教院檢核系統')" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+                複製草稿文本
+              </button>
+              <a href="https://coct.naer.edu.tw/edit.jsp" target="_blank" rel="noopener noreferrer" class="text-xs sm:text-sm font-medium text-vermilion-600 hover:underline">
+                貼上後點此開啟 coct.naer.edu.tw ↗
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- TBCL 1-7 級教學參照表 -->
+        <div class="mt-8 pt-6 border-t border-xuan-200">
+          <h3 class="font-serif text-lg font-bold text-ink-900 mb-3">《臺灣華語文能力基準》(TBCL) 1～7 級教學參照表</h3>
+          <div class="overflow-x-auto border border-xuan-300 rounded-xl">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr class="bg-xuan-200/70 text-ink-900 font-serif border-b border-xuan-300">
+                  <th class="py-3 px-4">TBCL 級別</th>
+                  <th class="py-3 px-4">對應能力階段</th>
+                  <th class="py-3 px-4">建議課堂文本長度</th>
+                  <th class="py-3 px-4">教學重點與任務特徵</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-xuan-200 bg-white/80">
+                <tr>
+                  <td class="py-2.5 px-4 font-bold text-celadon-700">第 1 級</td>
+                  <td class="py-2.5 px-4">基礎入門（A1）</td>
+                  <td class="py-2.5 px-4">50～120 字短對話</td>
+                  <td class="py-2.5 px-4">基本寒暄、數字時間、簡單購物與自我介紹</td>
+                </tr>
+                <tr>
+                  <td class="py-2.5 px-4 font-bold text-celadon-700">第 2 級</td>
+                  <td class="py-2.5 px-4">基礎進階（A2）</td>
+                  <td class="py-2.5 px-4">120～250 字生活短文</td>
+                  <td class="py-2.5 px-4">問路交通、點餐看病、描述日常作息與過去經驗</td>
+                </tr>
+                <tr>
+                  <td class="py-2.5 px-4 font-bold text-celadon-700">第 3 級</td>
+                  <td class="py-2.5 px-4">進階銜接（B1 前段）</td>
+                  <td class="py-2.5 px-4">250～450 字敘事文</td>
+                  <td class="py-2.5 px-4">租屋旅遊、處理突發狀況、表達個人好惡與理由</td>
+                </tr>
+                <tr>
+                  <td class="py-2.5 px-4 font-bold text-celadon-700">第 4 級</td>
+                  <td class="py-2.5 px-4">中級獨立（B1 後段）</td>
+                  <td class="py-2.5 px-4">450～750 字說明文</td>
+                  <td class="py-2.5 px-4">文化現象比較、職場溝通、能用連貫段落說明立場</td>
+                </tr>
+                <tr>
+                  <td class="py-2.5 px-4 font-bold text-celadon-700">第 5 級</td>
+                  <td class="py-2.5 px-4">中高流利（B2）</td>
+                  <td class="py-2.5 px-4">750～1,200 字議論文</td>
+                  <td class="py-2.5 px-4">社會議題討論、新聞報導理解、掌握成語與書面語</td>
+                </tr>
+                <tr>
+                  <td class="py-2.5 px-4 font-bold text-celadon-700">第 6～7 級</td>
+                  <td class="py-2.5 px-4">高階精熟（C1～C2）</td>
+                  <td class="py-2.5 px-4">1,200 字以上專題文本</td>
+                  <td class="py-2.5 px-4">抽象思辨、修辭語用細微辨析、專業領域深度表達</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 工具 02：生詞簡報製作提示詞生成器 ==================== -->
+    <section id="view-tool2" class="tool-view hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-6 bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-xuan-200">
+            <div>
+              <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">工具 02｜詞彙教學設計</span>
+              <h2 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 mt-1">生詞簡報製作提示詞生成器</h2>
+            </div>
+            <button type="button" onclick="presetTool2()" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-700 border border-xuan-300">
+              載入預設範例
+            </button>
+          </div>
+
+          <div>
+            <label for="t2-vocab" class="block font-serif text-sm font-bold text-ink-900 mb-1">目標生詞（可用頓號、逗號或換行分隔）</label>
+            <textarea id="t2-vocab" rows="3" oninput="genTool2()" class="w-full p-3 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">預約、取消、划算、建議</textarea>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="t2-level" class="block font-serif text-sm font-bold text-ink-900 mb-1">TBCL 程度分級</label>
+              <select id="t2-level" onchange="genTool2()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+                <option value="TBCL 第 1 級（基礎入門）">TBCL 第 1 級（基礎入門）</option>
+                <option value="TBCL 第 2 級（基礎進階）" selected="">TBCL 第 2 級（基礎進階）</option>
+                <option value="TBCL 第 3 級（進階銜接）">TBCL 第 3 級（進階銜接）</option>
+                <option value="TBCL 第 4 級（中級獨立）">TBCL 第 4 級（中級獨立）</option>
+                <option value="TBCL 第 5 級（中高流利）">TBCL 第 5 級（中高流利）</option>
+                <option value="TBCL 第 6～7 級（高階精熟）">TBCL 第 6～7 級（高階精熟）</option>
+              </select>
+            </div>
+            <div>
+              <label for="t2-l1" class="block font-serif text-sm font-bold text-ink-900 mb-1">學生母語背景</label>
+              <select id="t2-l1" onchange="genTool2()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+                <option value="英語母語／多國籍英語媒介班" selected="">英語母語／多國籍英語媒介班</option>
+                <option value="日語母語者（需提醒同形異義漢字）">日語母語者（提醒同形異義詞）</option>
+                <option value="韓語母語者（需提醒漢字詞語用差異）">韓語母語者（提醒漢字詞語用）</option>
+                <option value="越南語／東南亞語母語者">越南語／東南亞語母語者</option>
+                <option value="全中文沉浸式教學（不附媒介語翻譯）">全中文沉浸式（不附外語翻譯）</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label for="t2-style" class="block font-serif text-sm font-bold text-ink-900 mb-1">簡報視覺與教學風格</label>
+            <select id="t2-style" onchange="genTool2()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+              <option value="情境生活風（貼近台灣日常對話、簡潔留白、每頁單一核心）" selected="">情境生活風（貼近台灣日常對話、簡潔留白）</option>
+              <option value="水墨文化風（雅緻書卷排版、強調漢字部件與文化意涵）">水墨文化風（雅緻書卷排版、強調漢字文化）</option>
+              <option value="活潑圖解風（高互動感、搭配動作示意與快速猜詞遊戲）">活潑圖解風（高互動感、搭配圖示與快問快答）</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <label class="flex items-center gap-2 p-2.5 rounded-lg bg-white border border-xuan-200 text-xs sm:text-sm cursor-pointer">
+              <input type="checkbox" id="t2-pinyin" checked="" onchange="genTool2()" class="text-celadon-600">
+              <span>標註漢語拼音＋聲調</span>
+            </label>
+            <label class="flex items-center gap-2 p-2.5 rounded-lg bg-white border border-xuan-200 text-xs sm:text-sm cursor-pointer">
+              <input type="checkbox" id="t2-zhuyin" checked="" onchange="genTool2()" class="text-celadon-600">
+              <span>附上注音符號對照</span>
+            </label>
+            <label class="flex items-center gap-2 p-2.5 rounded-lg bg-white border border-xuan-200 text-xs sm:text-sm cursor-pointer">
+              <input type="checkbox" id="t2-colloc" checked="" onchange="genTool2()" class="text-celadon-600">
+              <span>高頻搭配詞 (Collocations)</span>
+            </label>
+            <label class="flex items-center gap-2 p-2.5 rounded-lg bg-white border border-xuan-200 text-xs sm:text-sm cursor-pointer">
+              <input type="checkbox" id="t2-check" checked="" onchange="genTool2()" class="text-celadon-600">
+              <span>課堂概念檢核問答題</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-4">
+          <div class="flex items-center justify-between pb-3 border-b border-xuan-200">
+            <h3 class="font-serif text-lg font-bold text-ink-900">即時生成之生詞簡報提示詞</h3>
+            <div class="flex gap-2">
+              <button type="button" onclick="copyPreText('t2-out', '已複製生詞簡報提示詞')" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-celadon-600 hover:bg-celadon-700 text-white">
+                一鍵複製
+              </button>
+              <button type="button" onclick="downloadPreTxt('t2-out', '生詞簡報提示詞.txt')" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-800 border border-xuan-300">
+                下載 .txt
+              </button>
+            </div>
+          </div>
+          <pre id="t2-out" class="whitespace-pre-wrap break-words bg-white p-4 rounded-lg border border-xuan-300 text-xs sm:text-sm text-ink-900 leading-relaxed max-h-[500px] overflow-y-auto font-sans">你是一位資深華語作為第二語言（TCFL）教材與簡報設計師。請為我設計一份「華語生詞教學簡報」逐頁內容大綱。
+
+【一、教學對象與生詞條件】
+• 目標生詞：預約、取消、划算、建議（共 4 個詞）
+• 學習者程度：TBCL 第 2 級（基礎進階）
+• 學生母語背景：英語母語／多國籍英語媒介班
+• 簡報視覺風格：情境生活風（貼近台灣日常對話、簡潔留白、每頁單一核心）
+
+【二、每頁生詞必備要素】
+• 詞性標註（名詞、動詞、形容詞、副詞等）與核心語意
+• 標註正確漢語拼音與聲調符號
+• 附上正體中文注音符號（ㄅㄆㄇㄈ）對照
+• 列出 2～3 組高頻常用搭配詞（Collocations），避免只給孤立單字
+• 設計概念檢核問答（CCQs）與情境造句練習
+• 提供 2 句符合台灣真實生活語境的例句（第 1 句短句建立信心，第 2 句對話拓展應用），難度嚴格控管在目標級別內。
+
+【三、投影片結構安排】
+1. 暖身導入頁：以生活情境圖示或提問引導學生猜詞。
+2. 逐詞教學頁：一詞一頁，包含視覺排版建議、板書重點與教師口頭引導語。
+3. 詞義辨析頁：針對易混淆詞彙或母語負遷移進行簡明對比。
+4. 課堂總複習與口說任務頁：將全部生詞串聯成一個迷你交際對話任務。</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 工具 03：語法點簡報製作提示詞生成器 ==================== -->
+    <section id="view-tool3" class="tool-view hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-6 bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-xuan-200">
+            <div>
+              <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">工具 03｜語法句型建構</span>
+              <h2 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 mt-1">語法點簡報製作提示詞生成器</h2>
+            </div>
+            <div class="flex gap-1.5">
+              <button type="button" onclick="presetTool3('ba')" class="px-2.5 py-1 rounded-md text-xs bg-xuan-100 hover:bg-xuan-200 border border-xuan-300">把字句</button>
+              <button type="button" onclick="presetTool3('yuelaiyue')" class="px-2.5 py-1 rounded-md text-xs bg-xuan-100 hover:bg-xuan-200 border border-xuan-300">越來越…</button>
+              <button type="button" onclick="presetTool3('liandou')" class="px-2.5 py-1 rounded-md text-xs bg-xuan-100 hover:bg-xuan-200 border border-xuan-300">連…都…</button>
+            </div>
+          </div>
+
+          <div>
+            <label for="t3-pattern" class="block font-serif text-sm font-bold text-ink-900 mb-1">目標語法點／句型公式</label>
+            <input type="text" id="t3-pattern" oninput="genTool3()" value="S + 把 + O + V + 結果補語／處置成分" class="w-full p-3 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="t3-level" class="block font-serif text-sm font-bold text-ink-900 mb-1">學習者 TBCL 程度</label>
+              <select id="t3-level" onchange="genTool3()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+                <option value="TBCL 第 1～2 級（基礎級）">TBCL 第 1～2 級（基礎級）</option>
+                <option value="TBCL 第 2～3 級（初進階）" selected="">TBCL 第 2～3 級（初進階）</option>
+                <option value="TBCL 第 3～4 級（中級）">TBCL 第 3～4 級（中級）</option>
+                <option value="TBCL 第 5 級以上（中高階）">TBCL 第 5 級以上（中高階）</option>
+              </select>
+            </div>
+            <div>
+              <label for="t3-scene" class="block font-serif text-sm font-bold text-ink-900 mb-1">核心交際情境</label>
+              <input type="text" id="t3-scene" oninput="genTool3()" value="整理房間、寄放物品、完成交代事項" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+            </div>
+          </div>
+
+          <div>
+            <label for="t3-errors" class="block font-serif text-sm font-bold text-ink-900 mb-1">L2 學習者常見母語偏誤提醒</label>
+            <textarea id="t3-errors" rows="3" oninput="genTool3()" class="w-full p-3 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">1. 動詞後缺少結果補語或處置成分（誤：*我把作業寫。）
+2. 否定詞「沒／別」誤放在動詞前而非「把」字前（誤：*我把書沒帶來。）
+3. 賓語為無定指或心理動詞時誤用把字句（誤：*我把她喜歡。）</textarea>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-4">
+          <div class="flex items-center justify-between pb-3 border-b border-xuan-200">
+            <h3 class="font-serif text-lg font-bold text-ink-900">即時生成之語法簡報提示詞</h3>
+            <div class="flex gap-2">
+              <button type="button" onclick="copyPreText('t3-out', '已複製語法簡報提示詞')" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-celadon-600 hover:bg-celadon-700 text-white">
+                一鍵複製
+              </button>
+              <button type="button" onclick="downloadPreTxt('t3-out', '語法點簡報提示詞.txt')" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-800 border border-xuan-300">
+                下載 .txt
+              </button>
+            </div>
+          </div>
+          <pre id="t3-out" class="whitespace-pre-wrap break-words bg-white p-4 rounded-lg border border-xuan-300 text-xs sm:text-sm text-ink-900 leading-relaxed max-h-[500px] overflow-y-auto font-sans">你是一位專精華語教學語法（Pedagogical Grammar）的資深教師。請依循 PPP 教學法（Presentation, Practice, Production），為我撰寫一份「語法點教學簡報」完整製作指令。
+
+【一、語法教學規格】
+• 目標語法句型：S + 把 + O + V + 結果補語／處置成分
+• 學習者程度：TBCL 第 2～3 級（初進階）
+• 情境導入主題：整理房間、寄放物品、完成交代事項
+
+【二、投影片必備教學模組】
+1. 第 1 頁｜情境導入（Contextual Lead-in）：設計一段 3～4 句的台灣生活微對話，讓目標句型自然出現，不直接講解規則。
+2. 第 2 頁｜結構公式與語用功能：用色塊拆解句型公式，說明「什麼時候必須用／適合用這個句型」。
+3. 第 3 頁｜句式變換（肯定、否定、疑問）：呈現清晰對照例句（附漢語拼音與繁體中文）。
+4. 第 4 頁｜常見偏誤診斷室（Error Analysis）：針對以下學生常見錯誤設計「改錯挑戰」：
+1. 動詞後缺少結果補語或處置成分（誤：*我把作業寫。）
+2. 否定詞「沒／別」誤放在動詞前而非「把」字前（誤：*我把書沒帶來。）
+3. 賓語為無定指或心理動詞時誤用把字句（誤：*我把她喜歡。）
+5. 第 5 頁｜階梯式練習（替換練習 → 情境看圖造句 → 雙人交際任務）。
+
+【三、簡報版面與講稿規範】
+• 每頁提供「投影片畫面文字」與「教師口頭引導講稿（Speaker Notes）」，避免在投影片塞滿艱深語言學術語。</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 工具 04：生詞示意表徵圖／影片提示詞生成器 ==================== -->
+    <section id="view-tool4" class="tool-view hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-6 bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-xuan-200">
+            <div>
+              <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">工具 04｜多模態視覺輔助</span>
+              <h2 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 mt-1">生詞示意表徵圖／影片提示詞生成器</h2>
+            </div>
+            <div class="flex gap-1.5">
+              <button type="button" onclick="presetTool4('concrete')" class="px-2.5 py-1 rounded-md text-xs bg-xuan-100 hover:bg-xuan-200 border border-xuan-300">具體動作詞</button>
+              <button type="button" onclick="presetTool4('abstract')" class="px-2.5 py-1 rounded-md text-xs bg-xuan-100 hover:bg-xuan-200 border border-xuan-300">抽象心理詞</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="t4-word" class="block font-serif text-sm font-bold text-ink-900 mb-1">目標華語詞彙</label>
+              <input type="text" id="t4-word" oninput="genTool4()" value="猶豫（yóuyù）" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+            </div>
+            <div>
+              <label for="t4-medium" class="block font-serif text-sm font-bold text-ink-900 mb-1">生成媒介類型</label>
+              <select id="t4-medium" onchange="genTool4()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+                <option value="image" selected="">Midjourney / Imagen 靜態表徵圖 (16:9 投影片用)</option>
+                <option value="video">Veo / Runway 動態示意短片 (5 秒無聲循環)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label for="t4-scene" class="block font-serif text-sm font-bold text-ink-900 mb-1">課堂生活情境描述</label>
+            <textarea id="t4-scene" rows="3" oninput="genTool4()" class="w-full p-3 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">一位大學生站在台灣手搖飲料店櫃檯前，雙手托著下巴，眼神在左右兩杯不同口味的飲料之間來回游移，表情拿不定主意。</textarea>
+          </div>
+
+          <div>
+            <label for="t4-art" class="block font-serif text-sm font-bold text-ink-900 mb-1">視覺美術風格</label>
+            <select id="t4-art" onchange="genTool4()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+              <option value="溫暖日系教科書手繪插畫風，線條乾淨、色彩柔和、主體明確" selected="">溫暖教科書手繪插畫風（主體清晰、無雜訊）</option>
+              <option value="真實自然光攝影風格，台灣街景與室內生活氛圍，淺景深聚焦人物表情">真實自然光生活攝影風（貼近台灣日常實景）</option>
+              <option value="極簡扁平向量圖示風，高對比色塊，適合遠距投影辨識">極簡扁平向量圖示風（高對比、遠距清晰）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-4">
+          <div class="flex items-center justify-between pb-3 border-b border-xuan-200">
+            <h3 class="font-serif text-lg font-bold text-ink-900">中英雙語視覺表徵提示詞</h3>
+            <div class="flex gap-2">
+              <button type="button" onclick="copyPreText('t4-out', '已複製視覺表徵提示詞')" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-celadon-600 hover:bg-celadon-700 text-white">
+                一鍵複製
+              </button>
+              <button type="button" onclick="downloadPreTxt('t4-out', '生詞視覺表徵提示詞.txt')" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-800 border border-xuan-300">
+                下載 .txt
+              </button>
+            </div>
+          </div>
+          <pre id="t4-out" class="whitespace-pre-wrap break-words bg-white p-4 rounded-lg border border-xuan-300 text-xs sm:text-sm text-ink-900 leading-relaxed max-h-[500px] overflow-y-auto font-sans">【目標華語詞彙】猶豫（yóuyù）
+【生成媒介類型】AI 靜態示意表徵圖（Midjourney / Imagen 16:9）
+【視覺風格設定】溫暖日系教科書手繪插畫風，線條乾淨、色彩柔和、主體明確
+
+【一、中文視覺構圖指令（可貼至中文生圖／生影工具）】
+請生成一張專為華語教學簡報設計的無文字示意畫面：一位大學生站在台灣手搖飲料店櫃檯前，雙手托著下巴，眼神在左右兩杯不同口味的飲料之間來回游移，表情拿不定主意。。風格為溫暖日系教科書手繪插畫風，線條乾淨、色彩柔和、主體明確。畫面必須單一焦點、人物表情與動作一眼能辨識詞義；嚴禁出現任何中英文字母、招牌文字、對話框或浮水印，避免干擾外籍學習者視覺注意力。
+
+【二、英文精準生圖／生影提示詞（可直接貼至 Midjourney / Imagen / Veo）】
+A clean, warm educational textbook illustration depicting: 一位大學生站在台灣手搖飲料店櫃檯前，雙手托著下巴，眼神在左右兩杯不同口味的飲料之間來回游移，表情拿不定主意。. Single clear visual focal point, expressive body language, uncluttered background, soft natural lighting, Taiwanese everyday cultural context, strictly NO text, NO Chinese characters, NO English letters, NO speech bubbles, 16:9 aspect ratio --ar 16:9
+
+【三、課堂教學使用提醒】
+• 投影圖片時先遮住生詞卡，透過提問引導學生猜測詞義，再揭曉漢字與拼音。</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 工具 05：Information Gap 資訊差工作單生成器 ==================== -->
+    <section id="view-tool5" class="tool-view hidden space-y-6">
+      <div class="bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-xuan-200">
+          <div>
+            <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">工具 05｜溝通式交際任務 (CLT)</span>
+            <h2 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 mt-1">Information Gap 資訊差工作單生成器</h2>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="copyAllInfoGap()" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white">
+              複製完整 A/B 學習單
+            </button>
+            <button type="button" onclick="downloadInfoGapTxt()" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-800 border border-xuan-300">
+              下載工作單 (.txt)
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label for="t5-scenario" class="block font-serif text-sm font-bold text-ink-900 mb-1">選擇交際情境</label>
+            <select id="t5-scenario" onchange="genTool5()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+              <option value="restaurant" selected="">情境一：餐廳點餐與飲食禁忌協調</option>
+              <option value="rent">情境二：台北捷運站旁租屋看房條件比對</option>
+              <option value="mrt">情境三：捷運轉乘路線與週末約會時間</option>
+              <option value="travel">情境四：台南兩天一夜週末旅遊行程規劃</option>
+            </select>
+          </div>
+          <div>
+            <label for="t5-level" class="block font-serif text-sm font-bold text-ink-900 mb-1">班級 TBCL 程度</label>
+            <select id="t5-level" onchange="genTool5()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+              <option value="TBCL 第 1～2 級（基礎級）">TBCL 第 1～2 級（基礎級）</option>
+              <option value="TBCL 第 2～3 級（初進階）" selected="">TBCL 第 2～3 級（初進階）</option>
+              <option value="TBCL 第 3～4 級（中級）">TBCL 第 3～4 級（中級）</option>
+            </select>
+          </div>
+          <div>
+            <label for="t5-grammar" class="block font-serif text-sm font-bold text-ink-900 mb-1">任務指定練習句型</label>
+            <input type="text" id="t5-grammar" oninput="genTool5()" value="除了…以外，還… / 如果…的話，就…" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-celadon-600">
+          </div>
+        </div>
+      </div>
+
+      <!-- Student A 與 Student B 並排工作單 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-xuan-50 scroll-card border-2 border-celadon-600/40 rounded-xl p-6 space-y-4">
+          <div class="flex items-center justify-between pb-2.5 border-b border-xuan-200">
+            <span class="font-serif text-base font-bold text-celadon-700">學習單 A｜Student A 角色資訊卡</span>
+            <span class="text-xs px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700">請勿給同伴看此卡</span>
+          </div>
+          <div id="t5-sheet-a" class="text-sm text-ink-900 space-y-3 leading-relaxed"><p class="text-xs text-ink-500 bg-white px-3 py-1.5 rounded-md border border-xuan-200"><strong>任務難度：</strong>TBCL 第 2～3 級（初進階） ｜ <strong>指定練習句型：</strong>除了…以外，還… / 如果…的話，就…</p><p><strong>你的身分：</strong>班級聚餐主辦人（負責打電話向餐廳訂位並確認菜單）。</p><p><strong>你已知的條件：</strong>聚餐時間為本週五晚上 6:30，共 4 位同學參加，總預算希望控制在每人 350 元以內。</p><p><strong>你的資訊缺口（需向 Student B 詢問）：</strong></p><p>1. 餐廳有沒有素食餐點或「不吃牛／不吃辣」的客製化選擇？</p><p>2. 餐廳離哪一個捷運站最近？走路需要幾分鐘？</p><p>3. 訂位是否需要預付訂金，或是可以現場付款？</p></div>
+        </div>
+
+        <div class="bg-xuan-50 scroll-card border-2 border-vermilion-600/40 rounded-xl p-6 space-y-4">
+          <div class="flex items-center justify-between pb-2.5 border-b border-xuan-200">
+            <span class="font-serif text-base font-bold text-vermilion-700">學習單 B｜Student B 角色資訊卡</span>
+            <span class="text-xs px-2 py-0.5 rounded-xs bg-vermilion-50 text-vermilion-700">請勿給同伴看此卡</span>
+          </div>
+          <div id="t5-sheet-b" class="text-sm text-ink-900 space-y-3 leading-relaxed"><p class="text-xs text-ink-500 bg-white px-3 py-1.5 rounded-md border border-xuan-200"><strong>任務難度：</strong>TBCL 第 2～3 級（初進階） ｜ <strong>指定練習句型：</strong>除了…以外，還… / 如果…的話，就…</p><p><strong>你的身分：</strong>餐廳外場服務人員（手上有餐廳營業與菜單資訊表）。</p><p><strong>你掌握的餐廳資訊：</strong></p><p>• 招牌套餐每份 320 元（附飲料），提供蛋奶素套餐，且所有餐點皆可調整辣度（不辣／小辣／中辣）。</p><p>• 餐廳位於捷運「東門站」3 號出口旁，步行僅需 2 分鐘。</p><p>• 4 人以下訂位免付訂金，但位置只保留 10 分鐘；支援現金與行動支付。</p><p><strong>你的資訊缺口（需向 Student A 詢問）：</strong>請問幾位用餐？預計幾點到？有沒有人對海鮮或花生過敏？</p></div>
+        </div>
+      </div>
+
+      <!-- 任務完成核對問題 -->
+      <div class="bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-5">
+        <h3 class="font-serif text-base font-bold text-ink-900 mb-2">教師驗收與雙人共同決策題（Task Outcome）</h3>
+        <div id="t5-outcome" class="text-sm text-ink-700 leading-relaxed"><p><strong>情境主題：</strong>台灣特色餐廳訂位與飲食禁忌協調</p><p class="mt-1">雙方透過口頭提問交換所有缺漏資訊後，共同確認「週五 6:30 在東門站餐廳訂位是否成功」，並向全班報告兩項訂位注意事項。</p></div>
+      </div>
+    </section>
+
+    <!-- ==================== 工具 06：【自創 A】華語教學簡報即時生成器 ==================== -->
+    <section id="view-tool6" class="tool-view hidden space-y-6">
+      <div class="bg-xuan-50 scroll-card border border-vermilion-600/40 rounded-xl p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-xuan-200">
+          <div>
+            <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25">工具 06｜【自創工具 A】即時課堂投影片生成</span>
+            <h2 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 mt-1">華語教學簡報即時生成器</h2>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="generateSlideDeck()" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-medium bg-vermilion-600 hover:bg-vermilion-700 text-white shadow-xs transition-colors">
+              即時生成教學簡報
+            </button>
+            <button type="button" onclick="copyFullSlideDeck()" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+              複製全份簡報與講稿
+            </button>
+            <button type="button" onclick="downloadSlideDeckTxt()" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-800 border border-xuan-300 transition-colors">
+              匯出講稿 (.txt)
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label for="t6-topic" class="block font-serif text-sm font-bold text-ink-900 mb-1">單元課堂主題</label>
+            <input type="text" id="t6-topic" value="在台北租房子與看屋溝通" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-vermilion-600">
+          </div>
+          <div>
+            <label for="t6-level" class="block font-serif text-sm font-bold text-ink-900 mb-1">學生 TBCL 程度</label>
+            <select id="t6-level" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-vermilion-600">
+              <option value="TBCL 第 1～2 級（基礎級）">TBCL 第 1～2 級（基礎級）</option>
+              <option value="TBCL 第 2～3 級（初進階）" selected="">TBCL 第 2～3 級（初進階）</option>
+              <option value="TBCL 第 3～4 級（中級）">TBCL 第 3～4 級（中級）</option>
+              <option value="TBCL 第 5 級（中高流利）">TBCL 第 5 級（中高流利）</option>
+            </select>
+          </div>
+          <div>
+            <label for="t6-vocab" class="block font-serif text-sm font-bold text-ink-900 mb-1">本課核心生詞（3～5 個）</label>
+            <input type="text" id="t6-vocab" value="房租、押金、環境、交通方便" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-vermilion-600">
+          </div>
+          <div>
+            <label for="t6-grammar" class="block font-serif text-sm font-bold text-ink-900 mb-1">重點語法句型</label>
+            <input type="text" id="t6-grammar" value="除了…以外，還…（遞進補充）" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-vermilion-600">
+          </div>
+        </div>
+      </div>
+
+      <!-- 互動簡報播放器舞台 -->
+      <div class="bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-5 sm:p-7 space-y-5">
+        <!-- 投影片分頁指示與上下頁控制 -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-xuan-200">
+          <div class="flex items-center gap-2">
+            <span id="slide-counter" class="font-serif text-sm font-bold px-3 py-1 rounded-md bg-ink-900 text-xuan-50">Slide 1 / 5</span>
+            <span id="slide-stage-tag" class="text-xs font-medium px-2.5 py-1 rounded-md bg-celadon-50 text-celadon-700 border border-celadon-600/20">第 1 頁｜封面與學習目標</span>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="prevSlide()" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-800 border border-xuan-300 transition-colors">
+              ← 上一頁
+            </button>
+            <button type="button" onclick="nextSlide()" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+              下一頁 →
+            </button>
+          </div>
+        </div>
+
+        <!-- 16:9 書卷投影片主畫布 -->
+        <div class="bg-white border-2 border-xuan-300 rounded-xl p-6 sm:p-10 min-h-[300px] flex flex-col justify-between shadow-inner relative">
+          <div id="slide-canvas" class="space-y-4">
+            <div class="my-auto text-center space-y-4 py-4">
+              <span class="inline-block text-xs font-medium px-3 py-1 rounded-full bg-celadon-50 text-celadon-700 border border-celadon-600/20">TBCL 第 2～3 級（初進階）</span>
+              <h3 class="font-serif text-2xl sm:text-4xl font-bold text-ink-900 tracking-wide">在台北租房子與看屋溝通</h3>
+              <p class="text-sm sm:text-base text-ink-500">核心詞彙：房租 · 押金 · 環境 · 交通方便 ｜ 重點句型：除了…以外，還…（遞進補充）</p>
+              <div class="max-w-xl mx-auto pt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left text-xs sm:text-sm">
+                <div class="p-3 rounded-lg bg-xuan-100 border border-xuan-300"><strong class="text-celadon-700 block">目標 1（聽說）</strong>能聽懂並說出「在台北租房子與看屋溝通」相關關鍵詞彙</div>
+                <div class="p-3 rounded-lg bg-xuan-100 border border-xuan-300"><strong class="text-celadon-700 block">目標 2（語法）</strong>能正確運用「除了…以外，還…（遞進補充）」描述條件</div>
+                <div class="p-3 rounded-lg bg-xuan-100 border border-xuan-300"><strong class="text-celadon-700 block">目標 3（交際）</strong>能與同伴完成真實情境提問與協商</div>
+              </div>
+            </div>
+          </div>
+          <div class="pt-6 mt-6 border-t border-xuan-200 flex items-center justify-between text-xs text-ink-400">
+            <span id="slide-footer-topic">華語數位備課系統 · 課堂簡報</span>
+            <span id="slide-footer-page">01 / 05</span>
+          </div>
+        </div>
+
+        <!-- 教師備課備忘 (Speaker Notes) -->
+        <div class="bg-vermilion-50/70 border-l-4 border-vermilion-600 rounded-r-xl p-4 sm:p-5">
+          <div class="flex items-center gap-2 mb-1.5">
+            <span class="font-serif text-sm font-bold text-vermilion-700">教師備課備忘（Speaker Notes）</span>
+            <span class="text-xs text-ink-500">— 課堂引導與教學節奏提醒</span>
+          </div>
+          <p id="slide-speaker-notes" class="text-sm text-ink-800 leading-relaxed">【開場 3 分鐘】先不直接翻開課本，用封面主題向學生提問個人經驗（例如：「你在台灣有過在台北租房子與看屋溝通的經驗嗎？最在意什麼條件？」），喚起背景知識。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 工具 07：【自創 B】漢字部件拆解與字源記憶助手 ==================== -->
+    <section id="view-tool7" class="tool-view hidden space-y-6">
+      <div class="bg-xuan-50 scroll-card border border-vermilion-600/40 rounded-xl p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-xuan-200">
+          <div>
+            <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25">工具 07｜【自創工具 B】非漢字圈識字支架</span>
+            <h2 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 mt-1">漢字部件拆解與字源記憶助手</h2>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="copyCharAnalysis()" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white">
+              複製字源解析卡
+            </button>
+            <button type="button" onclick="downloadCharAnalysisTxt()" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-800 border border-xuan-300">
+              下載字源卡 (.txt)
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-end gap-4">
+          <div class="w-full sm:w-56">
+            <label for="t7-char-input" class="block font-serif text-sm font-bold text-ink-900 mb-1">輸入正體漢字（1～4 字）</label>
+            <input type="text" id="t7-char-input" maxlength="6" value="聽" oninput="analyzeCharacters()" placeholder="例如：休、明、好、聽" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg font-serif text-lg font-bold text-center tracking-widest focus:outline-none focus:border-vermilion-600">
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs text-ink-500">經典教學範例：</span>
+            <button type="button" onclick="setCharPreset('休')" class="px-3 py-1.5 rounded-lg font-serif text-sm bg-white hover:bg-xuan-200 border border-xuan-300">休</button>
+            <button type="button" onclick="setCharPreset('明')" class="px-3 py-1.5 rounded-lg font-serif text-sm bg-white hover:bg-xuan-200 border border-xuan-300">明</button>
+            <button type="button" onclick="setCharPreset('好')" class="px-3 py-1.5 rounded-lg font-serif text-sm bg-white hover:bg-xuan-200 border border-xuan-300">好</button>
+            <button type="button" onclick="setCharPreset('聽')" class="px-3 py-1.5 rounded-lg font-serif text-sm bg-white hover:bg-xuan-200 border border-xuan-300">聽</button>
+            <button type="button" onclick="setCharPreset('謝')" class="px-3 py-1.5 rounded-lg font-serif text-sm bg-white hover:bg-xuan-200 border border-xuan-300">謝</button>
+            <button type="button" onclick="setCharPreset('想')" class="px-3 py-1.5 rounded-lg font-serif text-sm bg-white hover:bg-xuan-200 border border-xuan-300">想</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 漢字結構拆解展示卡片區 -->
+      <div id="t7-cards-container" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <article class="bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-4">
+              <div class="flex items-center gap-4 pb-3 border-b border-xuan-200">
+                <div class="w-16 h-16 shrink-0 rounded-xl bg-white border-2 border-vermilion-600/40 flex items-center justify-center font-serif text-4xl font-bold text-ink-900 shadow-2xs">
+                  聽
+                </div>
+                <div>
+                  <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">左右結構（形聲兼會意）</span>
+                  <h3 class="font-serif text-xl font-bold text-ink-900 mt-1">聽（tīng）</h3>
+                </div>
+              </div>
+              <div class="space-y-2 text-sm text-ink-800">
+                <p><strong class="text-celadon-700">形旁（表意線索）：</strong>耳（耳朵，聽覺器官）＋ 心（用心專注）</p>
+                <p><strong class="text-celadon-700">聲旁／另一部件：</strong>𡈼（tǐng，提示讀音）</p>
+                <p class="leading-relaxed pt-1"><strong class="text-ink-900">字源演變故事：</strong>正體字「聽」蘊含極深的華人溝通智慧：左上方有「耳」朵，右下方有「十目」觀察與一顆「心」。真正的傾聽不只用耳朵，更要用眼睛看、用心體會。</p>
+              </div>
+              <div class="p-3 rounded-r-lg border-l-3 border-vermilion-600 bg-vermilion-50/70 text-xs sm:text-sm text-vermilion-700 font-medium">
+                記憶口訣：用「耳」朵聽、用眼睛看、更要用「心」感受，才是真正的「聽」。
+              </div>
+            </article>
+          </div>
+    </section>
+
+    <!-- ==================== 工具 08：【自創 C】台灣日常語用與情境對話教練 ==================== -->
+    <section id="view-tool8" class="tool-view hidden space-y-6">
+      <div class="bg-xuan-50 scroll-card border border-vermilion-600/40 rounded-xl p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-xuan-200">
+          <div>
+            <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25">工具 08｜【自創工具 C】社會語用與真實交際</span>
+            <h2 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 mt-1">台灣日常語用與情境對話教練</h2>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="copyPragmatics()" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white">
+              複製語用對照講義
+            </button>
+            <button type="button" onclick="downloadPragmaticsTxt()" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-xuan-100 hover:bg-xuan-200 text-ink-800 border border-xuan-300">
+              下載講義 (.txt)
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label for="t8-topic" class="block font-serif text-sm font-bold text-ink-900 mb-1">選擇台灣日常語用主題</label>
+            <select id="t8-topic" onchange="renderPragmatics()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-vermilion-600">
+              <option value="refusal" selected="">一、委婉拒絕與弦外之音（「我再看看／改天再約」）</option>
+              <option value="particles">二、句末語氣詞溫度差（「啦、喔、嘛、耶」語氣辨析）</option>
+              <option value="convenience">三、台灣超商結帳與手搖飲點餐道地應答</option>
+              <option value="compliment">四、面對稱讚與客套回應（「哪裡哪裡／不會啦」）</option>
+            </select>
+          </div>
+          <div>
+            <label for="t8-level" class="block font-serif text-sm font-bold text-ink-900 mb-1">調整對話難度（TBCL 級別）</label>
+            <select id="t8-level" onchange="renderPragmatics()" class="w-full p-2.5 bg-white border border-xuan-300 rounded-lg text-sm focus:outline-none focus:border-vermilion-600">
+              <option value="basic">基礎級（TBCL 1～2 級：附漢語拼音提示）</option>
+              <option value="intermediate" selected="">初進階至中級（TBCL 3～4 級：自然口語節奏）</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- 課本說法 vs 台灣道地說法 對比卡 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-3">
+          <span class="inline-block text-xs font-medium px-2.5 py-0.5 rounded-xs bg-xuan-200 text-ink-700">傳統課本標準句（較生硬／直接）</span>
+          <div id="t8-textbook" class="text-sm text-ink-800 space-y-2.5 leading-relaxed"><p><strong>店員：</strong>這件外套很適合你，要不要買？</p><p><strong>學生（生硬直譯）：</strong>不要，太貴了，我不喜歡。</p><p><strong>朋友：</strong>這週六要不要一起去爬山？</p><p><strong>學生（生硬直譯）：</strong>我不想去，我很累。</p></div>
+        </div>
+
+        <div class="bg-xuan-50 scroll-card border-2 border-celadon-600/40 rounded-xl p-6 space-y-3">
+          <span class="inline-block text-xs font-medium px-2.5 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">台灣生活道地應答（自然有禮）</span>
+          <div id="t8-natural" class="text-sm text-ink-900 space-y-2.5 leading-relaxed"><p class="text-xs text-celadon-700 bg-celadon-50 px-2.5 py-1 rounded-md">進階班提示：鼓勵學生留意語調起伏與語氣詞的連音現象。</p><p><strong>店員：</strong>這件外套很適合你喔，要不要帶一件？</p><p><strong>台灣道地應答：</strong>謝謝，<strong>我先再看看好了</strong>，有需要再叫你！</p><p><strong>朋友：</strong>這週六要不要一起去爬山？</p><p><strong>台灣道地應答：</strong>這週六我剛好有點事，<strong>改天再約</strong>好不好？</p></div>
+        </div>
+      </div>
+
+      <!-- 語用文化解析與角色扮演任務 -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-7 bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-2">
+          <h3 class="font-serif text-lg font-bold text-vermilion-700">語用文化解析（Pragmatic Notes）</h3>
+          <div id="t8-notes" class="text-sm text-ink-800 space-y-2 leading-relaxed"><p>1. <strong>保留面子的拒絕策略：</strong>在台灣社交文化中，直接說「不要、太貴、不想去」容易顯得冷漠或傷和氣；常用「我再看看／我考慮一下／改天再約」作為緩衝。</p><p>2. <strong>聽懂對方的弦外之音：</strong>當台灣朋友說「改天吃飯」或「我再想想」卻沒有訂下具體日期時，通常代表禮貌性結束話題或委婉婉拒，不必強求確認時間。</p></div>
+        </div>
+        <div class="lg:col-span-5 bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-2">
+          <h3 class="font-serif text-lg font-bold text-celadon-700">課堂角色扮演情境卡（Role-Play）</h3>
+          <div id="t8-roleplay" class="text-sm text-ink-800 space-y-2 leading-relaxed"><p>請兩位學生扮演「服飾店店員與顧客」：店員熱情推銷兩件衣服，顧客需用「不好意思、我再看看、先不用」等委婉語氣禮貌離開。</p></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 匿名書卷頁尾 -->
+  <footer class="border-t border-xuan-300 bg-xuan-50/90 py-6 px-4 text-center text-xs text-ink-500">
+    <p class="font-serif tracking-wider text-ink-700 mb-1">華語數位備課系統 · Teaching Chinese as a Foreign Language Digital Preparation Hub</p>
+    <p>單一檔案完整離線運作 · 專為 GitHub Pages 靜態網站部署設計</p>
+  </footer>
+
+  <!-- 輕量狀態提示條（取代 alert） -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 bg-ink-900 text-xuan-50 text-xs sm:text-sm px-4 py-2.5 rounded-lg shadow-lg border border-ink-700">
+    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+    <span id="toast-msg">已完成操作</span>
+  </div>
+
+  <script>
+    // ==================== 全局分頁切換控制 ====================
+    function switchView(viewId) {
+      document.querySelectorAll('.tool-view').forEach((sec) => {
+        sec.classList.add('hidden');
+      });
+      const target = document.getElementById(`view-${viewId}`);
+      if (target) {
+        target.classList.remove('hidden');
+      }
+
+      // 更新導覽列按鈕樣式
+      document.querySelectorAll('.nav-pill').forEach((btn) => {
+        const nav = btn.getAttribute('data-nav');
+        const isCustom = ['tool6', 'tool7', 'tool8'].includes(nav);
+        btn.className = 'nav-pill shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors';
+        if (nav === viewId) {
+          btn.classList.add('bg-ink-900', 'text-xuan-50');
+        } else if (isCustom) {
+          btn.classList.add('bg-vermilion-50', 'text-vermilion-700', 'border', 'border-vermilion-600/25', 'hover:bg-vermilion-100');
+        } else {
+          btn.classList.add('bg-xuan-100', 'text-ink-700', 'hover:bg-xuan-200');
+        }
+      });
+
+      // 控制右上角「全卷總覽」返回鈕顯示
+      const backBtn = document.getElementById('btn-back-home');
+      if (viewId === 'home') {
+        backBtn.classList.add('hidden');
+      } else {
+        backBtn.classList.remove('hidden');
+      }
+
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // ==================== 通用複製與下載函式 ====================
+    let toastTimer = null;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toast-msg').textContent = msg;
+      toast.classList.remove('hidden');
+      toast.classList.add('flex');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+        toast.classList.remove('flex');
+      }, 2800);
+    }
+
+    function copyPlainText(text, successMsg) {
+      if (!text) return;
+      const done = () => showToast(successMsg || '已複製到剪貼簿');
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+
+    function fallbackCopy(text, callback) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        callback();
+      } catch (e) {
+        showToast('複製受限，請手動選取文字複製');
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+
+    function copyElementText(elId, msg) {
+      const el = document.getElementById(elId);
+      if (el) copyPlainText(el.value, msg);
+    }
+
+    function copyPreText(elId, msg) {
+      const el = document.getElementById(elId);
+      if (el) copyPlainText(el.textContent, msg);
+    }
+
+    function downloadTxtFile(content, filename) {
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`已下載 ${filename}`);
+    }
+
+    function downloadPreTxt(elId, filename) {
+      const el = document.getElementById(elId);
+      if (el) downloadTxtFile(el.textContent, filename);
+    }
+
+    // 一鍵下載完整單檔 index.html
+    function downloadCompleteIndexHTML() {
+      const fullHtml = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+      const blob = new Blob([fullHtml], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'index.html';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('已開始下載完整 index.html，可直接上傳至 GitHub Pages');
+    }
+
+    // ==================== 工具 01：TBCL 草稿字數統計 ====================
+    function updateT1Stats() {
+      const text = document.getElementById('t1-draft').value;
+      const hanzi = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+      document.getElementById('t1-stats').textContent = `漢字數：${hanzi} 字`;
+    }
+
+    // ==================== 工具 02：生詞簡報製作提示詞生成器 ====================
+    function presetTool2() {
+      document.getElementById('t2-vocab').value = '退稅、寄放、迷路、轉車';
+      document.getElementById('t2-level').value = 'TBCL 第 2 級（基礎進階）';
+      document.getElementById('t2-l1').value = '英語母語／多國籍英語媒介班';
+      document.getElementById('t2-style').value = '情境生活風（貼近台灣日常對話、簡潔留白、每頁單一核心）';
+      genTool2();
+      showToast('已載入旅遊交通生詞範例');
+    }
+
+    function genTool2() {
+      const raw = document.getElementById('t2-vocab').value;
+      const words = Array.from(new Set(raw.split(/[\s,，、;；\n\r]+/).map((s) => s.trim()).filter(Boolean)));
+      const vocabStr = words.length ? words.join('、') : '[請填入目標生詞]';
+      const level = document.getElementById('t2-level').value;
+      const l1 = document.getElementById('t2-l1').value;
+      const style = document.getElementById('t2-style').value;
+
+      const items = [];
+      if (document.getElementById('t2-pinyin').checked) items.push('• 標註正確漢語拼音與聲調符號');
+      if (document.getElementById('t2-zhuyin').checked) items.push('• 附上正體中文注音符號（ㄅㄆㄇㄈ）對照');
+      if (document.getElementById('t2-colloc').checked) items.push('• 列出 2～3 組高頻常用搭配詞（Collocations），避免只給孤立單字');
+      if (document.getElementById('t2-check').checked) items.push('• 設計概念檢核問答（CCQs）與情境造句練習');
+
+      const prompt = [
+        '你是一位資深華語作為第二語言（TCFL）教材與簡報設計師。請為我設計一份「華語生詞教學簡報」逐頁內容大綱。',
+        '',
+        '【一、教學對象與生詞條件】',
+        `• 目標生詞：${vocabStr}（共 ${words.length} 個詞）`,
+        `• 學習者程度：${level}`,
+        `• 學生母語背景：${l1}`,
+        `• 簡報視覺風格：${style}`,
+        '',
+        '【二、每頁生詞必備要素】',
+        '• 詞性標註（名詞、動詞、形容詞、副詞等）與核心語意',
+        ...items,
+        '• 提供 2 句符合台灣真實生活語境的例句（第 1 句短句建立信心，第 2 句對話拓展應用），難度嚴格控管在目標級別內。',
+        '',
+        '【三、投影片結構安排】',
+        '1. 暖身導入頁：以生活情境圖示或提問引導學生猜詞。',
+        '2. 逐詞教學頁：一詞一頁，包含視覺排版建議、板書重點與教師口頭引導語。',
+        '3. 詞義辨析頁：針對易混淆詞彙或母語負遷移進行簡明對比。',
+        '4. 課堂總複習與口說任務頁：將全部生詞串聯成一個迷你交際對話任務。',
+      ].join('\n');
+
+      document.getElementById('t2-out').textContent = prompt;
+    }
+
+    // ==================== 工具 03：語法點簡報製作提示詞生成器 ====================
+    function presetTool3(type) {
+      if (type === 'ba') {
+        document.getElementById('t3-pattern').value = 'S + 把 + O + V + 結果補語／處置成分';
+        document.getElementById('t3-level').value = 'TBCL 第 2～3 級（初進階）';
+        document.getElementById('t3-scene').value = '整理房間、寄放物品、完成交代事項';
+        document.getElementById('t3-errors').value = '1. 動詞後缺少結果補語或處置成分（誤：*我把作業寫。）\n2. 否定詞「沒／別」誤放在動詞前而非「把」字前（誤：*我把書沒帶來。）';
+      } else if (type === 'yuelaiyue') {
+        document.getElementById('t3-pattern').value = 'S + 越來越 + Adj. / 心理動詞';
+        document.getElementById('t3-level').value = 'TBCL 第 2 級（基礎進階）';
+        document.getElementById('t3-scene').value = '季節天氣變化、城市生活物價、學習進步感受';
+        document.getElementById('t3-errors').value = '1. 誤在形容詞前重複加上程度副詞「很」（誤：*天氣越來越很熱。）\n2. 誤接一般動作動詞（誤：*我越來越吃飯。）';
+      } else {
+        document.getElementById('t3-pattern').value = '連 + 強調成分 + 都／也 + V / Adj.';
+        document.getElementById('t3-level').value = 'TBCL 第 3 級（進階銜接）';
+        document.getElementById('t3-scene').value = '忙碌忘記吃飯、漢字太難、極端天氣與生活驚訝感';
+        document.getElementById('t3-errors').value = '1. 漏掉後半部的「都」或「也」（誤：*他連水沒喝。）\n2. 強調成分位置放錯，未緊跟在「連」字後方。';
+      }
+      genTool3();
+      showToast('已切換語法句型範例');
+    }
+
+    function genTool3() {
+      const pattern = document.getElementById('t3-pattern').value.trim() || '[請輸入語法句型]';
+      const level = document.getElementById('t3-level').value;
+      const scene = document.getElementById('t3-scene').value.trim() || '日常生活對話';
+      const errors = document.getElementById('t3-errors').value.trim() || '請補充該句型之常見偏誤對比';
+
+      const prompt = [
+        '你是一位專精華語教學語法（Pedagogical Grammar）的資深教師。請依循 PPP 教學法（Presentation, Practice, Production），為我撰寫一份「語法點教學簡報」完整製作指令。',
+        '',
+        '【一、語法教學規格】',
+        `• 目標語法句型：${pattern}`,
+        `• 學習者程度：${level}`,
+        `• 情境導入主題：${scene}`,
+        '',
+        '【二、投影片必備教學模組】',
+        '1. 第 1 頁｜情境導入（Contextual Lead-in）：設計一段 3～4 句的台灣生活微對話，讓目標句型自然出現，不直接講解規則。',
+        '2. 第 2 頁｜結構公式與語用功能：用色塊拆解句型公式，說明「什麼時候必須用／適合用這個句型」。',
+        '3. 第 3 頁｜句式變換（肯定、否定、疑問）：呈現清晰對照例句（附漢語拼音與繁體中文）。',
+        '4. 第 4 頁｜常見偏誤診斷室（Error Analysis）：針對以下學生常見錯誤設計「改錯挑戰」：',
+        errors,
+        '5. 第 5 頁｜階梯式練習（替換練習 → 情境看圖造句 → 雙人交際任務）。',
+        '',
+        '【三、簡報版面與講稿規範】',
+        '• 每頁提供「投影片畫面文字」與「教師口頭引導講稿（Speaker Notes）」，避免在投影片塞滿艱深語言學術語。',
+      ].join('\n');
+
+      document.getElementById('t3-out').textContent = prompt;
+    }
+
+    // ==================== 工具 04：生詞示意表徵圖／影片提示詞生成器 ====================
+    function presetTool4(type) {
+      if (type === 'concrete') {
+        document.getElementById('t4-word').value = '推（tuī）vs. 拉（lā）';
+        document.getElementById('t4-medium').value = 'video';
+        document.getElementById('t4-scene').value = '畫面左右分鏡：左側一人雙手向前推開便利商店玻璃門，右側一人單手向後拉開咖啡廳木門，動作方向清楚明確。';
+      } else {
+        document.getElementById('t4-word').value = '猶豫（yóuyù）';
+        document.getElementById('t4-medium').value = 'image';
+        document.getElementById('t4-scene').value = '一位大學生站在台灣手搖飲料店櫃檯前，雙手托著下巴，眼神在左右兩杯不同口味的飲料之間來回游移，表情拿不定主意。';
+      }
+      genTool4();
+      showToast('已更新視覺表徵範例');
+    }
+
+    function genTool4() {
+      const word = document.getElementById('t4-word').value.trim() || '目標生詞';
+      const medium = document.getElementById('t4-medium').value;
+      const scene = document.getElementById('t4-scene').value.trim() || '日常生活單一人物情境';
+      const art = document.getElementById('t4-art').value;
+
+      const isVideo = medium === 'video';
+      const mediumLabel = isVideo ? 'AI 動態示意短片（Veo / Runway 5 秒循環）' : 'AI 靜態示意表徵圖（Midjourney / Imagen 16:9）';
+      const engPrompt = isVideo
+        ? `A clean, warm educational illustration animation depicting: ${scene}. Smooth natural human gesture, clear facial expression, medium shot, steady camera, soft daylight, Taiwanese everyday setting, no text, no subtitles, no watermarks, no speech bubbles, 16:9 aspect ratio.`
+        : `A clean, warm educational textbook illustration depicting: ${scene}. Single clear visual focal point, expressive body language, uncluttered background, soft natural lighting, Taiwanese everyday cultural context, strictly NO text, NO Chinese characters, NO English letters, NO speech bubbles, 16:9 aspect ratio --ar 16:9`;
+
+      const prompt = [
+        `【目標華語詞彙】${word}`,
+        `【生成媒介類型】${mediumLabel}`,
+        `【視覺風格設定】${art}`,
+        '',
+        '【一、中文視覺構圖指令（可貼至中文生圖／生影工具）】',
+        `請生成一張專為華語教學簡報設計的無文字示意畫面：${scene}。風格為${art}。畫面必須單一焦點、人物表情與動作一眼能辨識詞義；嚴禁出現任何中英文字母、招牌文字、對話框或浮水印，避免干擾外籍學習者視覺注意力。`,
+        '',
+        '【二、英文精準生圖／生影提示詞（可直接貼至 Midjourney / Imagen / Veo）】',
+        engPrompt,
+        '',
+        '【三、課堂教學使用提醒】',
+        isVideo
+          ? '• 播放短片時先不秀出漢字，請學生用目標生詞描述畫面人物正在做什麼，建立「音義直接連結」。'
+          : '• 投影圖片時先遮住生詞卡，透過提問引導學生猜測詞義，再揭曉漢字與拼音。',
+      ].join('\n');
+
+      document.getElementById('t4-out').textContent = prompt;
+    }
+
+    // ==================== 工具 05：Information Gap 資訊差工作單生成器 ====================
+    const INFO_GAP_DATA = {
+      restaurant: {
+        title: '台灣特色餐廳訂位與飲食禁忌協調',
+        roleA: [
+          '<strong>你的身分：</strong>班級聚餐主辦人（負責打電話向餐廳訂位並確認菜單）。',
+          '<strong>你已知的條件：</strong>聚餐時間為本週五晚上 6:30，共 4 位同學參加，總預算希望控制在每人 350 元以內。',
+          '<strong>你的資訊缺口（需向 Student B 詢問）：</strong>',
+          '1. 餐廳有沒有素食餐點或「不吃牛／不吃辣」的客製化選擇？',
+          '2. 餐廳離哪一個捷運站最近？走路需要幾分鐘？',
+          '3. 訂位是否需要預付訂金，或是可以現場付款？',
+        ],
+        roleB: [
+          '<strong>你的身分：</strong>餐廳外場服務人員（手上有餐廳營業與菜單資訊表）。',
+          '<strong>你掌握的餐廳資訊：</strong>',
+          '• 招牌套餐每份 320 元（附飲料），提供蛋奶素套餐，且所有餐點皆可調整辣度（不辣／小辣／中辣）。',
+          '• 餐廳位於捷運「東門站」3 號出口旁，步行僅需 2 分鐘。',
+          '• 4 人以下訂位免付訂金，但位置只保留 10 分鐘；支援現金與行動支付。',
+          '<strong>你的資訊缺口（需向 Student A 詢問）：</strong>請問幾位用餐？預計幾點到？有沒有人對海鮮或花生過敏？',
+        ],
+        outcome: '雙方透過口頭提問交換所有缺漏資訊後，共同確認「週五 6:30 在東門站餐廳訂位是否成功」，並向全班報告兩項訂位注意事項。',
+      },
+      rent: {
+        title: '台北捷運站旁租屋看房條件比對',
+        roleA: [
+          '<strong>你的身分：</strong>正在找房子的外籍交換學生。',
+          '<strong>你的租屋需求：</strong>每月房租預算最高 14,000 元，希望有對外窗、走路 10 分鐘內到捷運站，且能養一隻小貓。',
+          '<strong>你的資訊缺口（需向 Student B 詢問）：</strong>',
+          '1. 房間每個月房租多少？包含水電費與網路費嗎？',
+          '2. 押金需要幾個月？最短租期是半年還是一年？',
+          '3. 房東同不同意養寵物？附近生活機能如何？',
+        ],
+        roleB: [
+          '<strong>你的身分：</strong>房東代理人（手上有套房出租資料卡）。',
+          '<strong>你掌握的房屋條件：</strong>',
+          '• 獨立套房月租 13,500 元（含網路與水費，電費一度 5 元），有大對外窗與陽台，距離捷運「公館站」走路 6 分鐘。',
+          '• 押金兩個月，最短租期一年；樓下有便利商店與自助洗衣店。',
+          '• 房東規定「不可養狗，但安靜的小貓可以」。',
+          '<strong>你的資訊缺口（需向 Student A 詢問）：</strong>請問預計什麼時候入住？要租多久？有沒有養寵物或抽菸習慣？',
+        ],
+        outcome: '雙方比對完所有租屋條件後，共同計算「第一個月入住時總共要準備多少錢（首月房租＋押金）」，並決定是否簽約。',
+      },
+      mrt: {
+        title: '捷運轉乘路線與週末看展約會時間',
+        roleA: [
+          '<strong>你的身分：</strong>住在「淡水站」附近，約好週六下午跟朋友去華山文創園區看展覽。',
+          '<strong>你已知的資訊：</strong>你下午 1:30 從淡水站搭紅線出發，車程到台北車站約 38 分鐘。',
+          '<strong>你的資訊缺口（需向 Student B 詢問）：</strong>',
+          '1. 到台北車站後要轉乘哪一條線（什麼顏色）？在哪一站下車？',
+          '2. 展覽下午幾點停止入場？門票要先在網路買還是現場買？',
+          '3. 看完展覽後，你們約在幾號出口附近的咖啡廳休息？',
+        ],
+        roleB: [
+          '<strong>你的身分：</strong>住在「板橋站」附近，已查好展覽與捷運轉乘資訊的朋友。',
+          '<strong>你掌握的資訊：</strong>',
+          '• 從台北車站需轉乘「藍線（板南線）」往南港展覽館方向，坐 2 站到「忠孝新生站」1 號出口下車，走路 5 分鐘即達園區。',
+          '• 展覽開放到下午 6:00，但「下午 4:30 停止售票與入場」；現場購票每人 300 元。',
+          '• 你從板橋出發只需 15 分鐘，預計下午 2:10 先到忠孝新生站 1 號出口等對方。',
+          '<strong>你的資訊缺口（需向 Student A 詢問）：</strong>你幾點從淡水出發？大概幾點會到台北車站？',
+        ],
+        outcome: '兩人算出準確會合時間（約下午 2:20），並確認距離停止入場還有多久參觀時間。',
+      },
+      travel: {
+        title: '台南兩天一夜週末旅遊行程規劃',
+        roleA: [
+          '<strong>你的身分：</strong>負責查詢「交通車票與住宿」的旅伴。',
+          '<strong>你掌握的資訊：</strong>週六早上 8:15 的高鐵從台北出發，10:00 抵達台南站；飯店位於中西區，下午 3:00 才能辦理入住（但可先寄放行李）。',
+          '<strong>你的資訊缺口（需向 Student B 詢問）：</strong>',
+          '1. 週六中午抵達市區後，第一站要去吃什麼道地小吃？',
+          '2. 下午安排了哪兩個古蹟或文創景點？各需要停留多久？',
+          '3. 週日回程高鐵應該訂下午幾點的班次比較合適？',
+        ],
+        roleB: [
+          '<strong>你的身分：</strong>負責查詢「美食餐廳與景點開放時間」的旅伴。',
+          '<strong>你掌握的資訊：</strong>',
+          '• 中午推薦去國華街吃牛肉湯與碗粿（營業時間 11:00～14:00）。',
+          '• 下午可安排「赤崁樓」與「神農街」散步拍照，兩個景點步行可達，共約需 3 小時。',
+          '• 週日早上想去安平老街買伴手禮，建議訂週日下午 4:30 以後的高鐵回台北。',
+          '<strong>你的資訊缺口（需向 Student A 詢問）：</strong>週六早上幾點到台南？飯店幾點可以放行李與入住？',
+        ],
+        outcome: '雙方整合交通、寄放行李、用餐與景點時間，共同填寫出一份時間不衝突的「週六 10:00～18:00 行程表」。',
+      },
+    };
+
+    function genTool5() {
+      const key = document.getElementById('t5-scenario').value;
+      const level = document.getElementById('t5-level').value;
+      const grammar = document.getElementById('t5-grammar').value.trim() || '請使用本課重點句型提問';
+      const data = INFO_GAP_DATA[key];
+
+      const headerNote = `<p class="text-xs text-ink-500 bg-white px-3 py-1.5 rounded-md border border-xuan-200"><strong>任務難度：</strong>${level} ｜ <strong>指定練習句型：</strong>${grammar}</p>`;
+
+      document.getElementById('t5-sheet-a').innerHTML =
+        headerNote + data.roleA.map((line) => `<p>${line}</p>`).join('');
+      document.getElementById('t5-sheet-b').innerHTML =
+        headerNote + data.roleB.map((line) => `<p>${line}</p>`).join('');
+      document.getElementById('t5-outcome').innerHTML =
+        `<p><strong>情境主題：</strong>${data.title}</p><p class="mt-1">${data.outcome}</p>`;
+    }
+
+    function buildInfoGapPlainText() {
+      const key = document.getElementById('t5-scenario').value;
+      const level = document.getElementById('t5-level').value;
+      const grammar = document.getElementById('t5-grammar').value.trim();
+      const data = INFO_GAP_DATA[key];
+      const stripTags = (s) => s.replace(/<[^>]+>/g, '');
+
+      return [
+        `【Information Gap 資訊差雙人交際工作單】`,
+        `情境主題：${data.title}`,
+        `適用程度：${level}`,
+        `指定練習句型：${grammar}`,
+        '',
+        '==================== Student A 角色卡 ====================',
+        ...data.roleA.map(stripTags),
+        '',
+        '==================== Student B 角色卡 ====================',
+        ...data.roleB.map(stripTags),
+        '',
+        '==================== 任務完成驗收題 ====================',
+        data.outcome,
+      ].join('\n');
+    }
+
+    function copyAllInfoGap() {
+      copyPlainText(buildInfoGapPlainText(), '已複製完整 Student A/B 資訊差工作單');
+    }
+
+    function downloadInfoGapTxt() {
+      downloadTxtFile(buildInfoGapPlainText(), 'InformationGap_資訊差工作單.txt');
+    }
+
+    // ==================== 工具 06：【自創 A】華語教學簡報即時生成器 ====================
+    let generatedSlides = [];
+    let currentSlideIdx = 0;
+
+    function generateSlideDeck() {
+      const topic = document.getElementById('t6-topic').value.trim() || '日常生活情境對話';
+      const level = document.getElementById('t6-level').value;
+      const rawVocab = document.getElementById('t6-vocab').value;
+      const vocabList = rawVocab.split(/[\s,，、;；]+/).map((s) => s.trim()).filter(Boolean);
+      const v1 = vocabList[0] || '預約';
+      const v2 = vocabList[1] || '方便';
+      const v3 = vocabList[2] || '環境';
+      const v4 = vocabList[3] || '決定';
+      const grammar = document.getElementById('t6-grammar').value.trim() || '除了…以外，還…';
+
+      generatedSlides = [
+        {
+          stage: '第 1 頁｜封面與學習目標',
+          html: `
+            <div class="my-auto text-center space-y-4 py-4">
+              <span class="inline-block text-xs font-medium px-3 py-1 rounded-full bg-celadon-50 text-celadon-700 border border-celadon-600/20">${level}</span>
+              <h3 class="font-serif text-2xl sm:text-4xl font-bold text-ink-900 tracking-wide">${topic}</h3>
+              <p class="text-sm sm:text-base text-ink-500">核心詞彙：${vocabList.join(' · ') || '生活常用詞彙'} ｜ 重點句型：${grammar}</p>
+              <div class="max-w-xl mx-auto pt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left text-xs sm:text-sm">
+                <div class="p-3 rounded-lg bg-xuan-100 border border-xuan-300"><strong class="text-celadon-700 block">目標 1（聽說）</strong>能聽懂並說出「${topic}」相關關鍵詞彙</div>
+                <div class="p-3 rounded-lg bg-xuan-100 border border-xuan-300"><strong class="text-celadon-700 block">目標 2（語法）</strong>能正確運用「${grammar}」描述條件</div>
+                <div class="p-3 rounded-lg bg-xuan-100 border border-xuan-300"><strong class="text-celadon-700 block">目標 3（交際）</strong>能與同伴完成真實情境提問與協商</div>
+              </div>
+            </div>
+          `,
+          plain: `Slide 1 封面與學習目標\n主題：${topic}（${level}）\n核心生詞：${vocabList.join('、')}\n重點語法：${grammar}`,
+          notes: `【開場 3 分鐘】先不直接翻開課本，用封面主題向學生提問個人經驗（例如：「你在台灣有過${topic}的經驗嗎？最在意什麼條件？」），喚起背景知識。`,
+        },
+        {
+          stage: '第 2 頁｜暖身與情境導入',
+          html: `
+            <div class="space-y-4">
+              <h3 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 border-b border-xuan-200 pb-2">情境導入：聽聽他們在討論什麼？</h3>
+              <div class="bg-xuan-50 border border-xuan-300 rounded-xl p-4 sm:p-5 space-y-2.5 text-sm sm:text-base leading-relaxed">
+                <p><strong class="text-celadon-700">林同學：</strong>你最近在看「${topic}」的資料嗎？覺得怎麼樣？</p>
+                <p><strong class="text-vermilion-700">陳同學：</strong>我昨天剛去問過，那邊<strong>${v3}</strong>很不錯，而且<strong>${v2}</strong>！</p>
+                <p><strong class="text-celadon-700">林同學：</strong>那<strong>${v1}</strong>方面呢？會不會太貴？</p>
+                <p><strong class="text-vermilion-700">陳同學：</strong><strong>${grammar}</strong>，整體來說非常值得考慮！</p>
+              </div>
+              <div class="p-3 rounded-lg bg-celadon-50 text-celadon-800 text-xs sm:text-sm">
+                <strong>暖身思考題：</strong>從對話中猜猜看，陳同學為什麼覺得這個選擇很不錯？
+              </div>
+            </div>
+          `,
+          plain: `Slide 2 暖身與情境導入\n微對話呈現「${topic}」，自然融入生詞（${v1}、${v2}、${v3}）與語法（${grammar}）。`,
+          notes: `【情境導入 5 分鐘】請兩位學生分角色朗讀對話，老師先不解釋生詞，引導學生從上下文推測「${v1}」與「${v3}」的意思。`,
+        },
+        {
+          stage: '第 3 頁｜核心生詞解析與搭配',
+          html: `
+            <div class="space-y-4">
+              <h3 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 border-b border-xuan-200 pb-2">核心生詞三維解析（音 · 形 · 義）</h3>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+                ${(vocabList.length ? vocabList : [v1, v2, v3, v4])
+                  .slice(0, 4)
+                  .map(
+                    (w, idx) => `
+                  <div class="p-3.5 rounded-xl bg-xuan-50 border border-xuan-300 space-y-1">
+                    <div class="flex items-center justify-between">
+                      <span class="font-serif text-lg font-bold text-ink-900">${idx + 1}. ${w}</span>
+                      <span class="text-xs px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700">核心詞彙</span>
+                    </div>
+                    <p class="text-xs text-ink-600">常見搭配：考慮「${w}」／「${w}」很不錯</p>
+                    <p class="text-xs sm:text-sm text-ink-800 pt-1">例句：關於${topic}，大家都很重視<strong>${w}</strong>。</p>
+                  </div>
+                `
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `,
+          plain: `Slide 3 核心生詞解析\n逐詞帶讀：${(vocabList.length ? vocabList : [v1, v2, v3, v4]).join('、')}，強調常見語塊搭配與情境例句。`,
+          notes: `【生詞教學 12 分鐘】帶讀時特別提醒聲調轉折；每個詞講完後，立刻用「二選一提問」確認學生是否真正理解詞義，避免只照念翻譯。`,
+        },
+        {
+          stage: '第 4 頁｜重點語法結構與偏誤提醒',
+          html: `
+            <div class="space-y-4">
+              <h3 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 border-b border-xuan-200 pb-2">重點語法：${grammar}</h3>
+              <div class="p-4 rounded-xl bg-celadon-50 border border-celadon-600/30 text-center">
+                <p class="text-xs text-celadon-700 font-semibold mb-1">句型結構公式</p>
+                <p class="font-serif text-lg sm:text-xl font-bold text-ink-900">${grammar}</p>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs sm:text-sm">
+                <div class="p-3.5 rounded-lg bg-white border border-celadon-600/30">
+                  <strong class="text-celadon-700 block mb-1">✓ 正確情境示範</strong>
+                  <p>這個地方<strong>除了</strong>「${v3}」很好<strong>以外，還</strong>非常「${v2}」。</p>
+                </div>
+                <div class="p-3.5 rounded-lg bg-vermilion-50/70 border border-vermilion-600/30">
+                  <strong class="text-vermilion-700 block mb-1">✗ 常見偏誤診斷</strong>
+                  <p>注意前後兩項需為同類性質的補充說明，避免前後語意矛盾或漏掉搭配副詞。</p>
+                </div>
+              </div>
+            </div>
+          `,
+          plain: `Slide 4 重點語法結構\n公式：${grammar}\n強調結構搭配與常見偏誤提醒。`,
+          notes: `【語法操練 10 分鐘】先帶領全班做 3 組快速替換練習，再請學生用自己的真實生活經驗造一個句子。`,
+        },
+        {
+          stage: '第 5 頁｜課堂口說互動任務',
+          html: `
+            <div class="space-y-4">
+              <h3 class="font-serif text-xl sm:text-2xl font-bold text-ink-900 border-b border-xuan-200 pb-2">交際輸出任務：兩分鐘情境協商</h3>
+              <div class="p-4 sm:p-5 rounded-xl bg-xuan-100 border border-xuan-300 space-y-2.5 text-sm">
+                <p><strong>任務情境：</strong>你和同伴正在討論「${topic}」，請各自提出 2 個條件並達成共識。</p>
+                <p><strong>任務檢核清單（Checklist）：</strong></p>
+                <ul class="list-disc list-inside space-y-1 text-ink-700">
+                  <li>至少自然使用到 2 個本課生詞（${v1}、${v2}、${v3}）</li>
+                  <li>至少完整說出 1 次「${grammar}」句型</li>
+                  <li>最後向全班用 2 句話總結你們的共同決定</li>
+                </ul>
+              </div>
+            </div>
+          `,
+          plain: `Slide 5 課堂口說互動任務\n雙人討論「${topic}」，檢核生詞與語法輸出表現。`,
+          notes: `【交際產出 10 分鐘】老師在教室巡堂記錄學生的亮點表達與共性偏誤，最後 3 分鐘邀請 2 組上台分享並給予正向回饋。`,
+        },
+      ];
+
+      currentSlideIdx = 0;
+      renderCurrentSlide();
+    }
+
+    function renderCurrentSlide() {
+      if (!generatedSlides.length) return;
+      const slide = generatedSlides[currentSlideIdx];
+      const total = generatedSlides.length;
+
+      document.getElementById('slide-counter').textContent = `Slide ${currentSlideIdx + 1} / ${total}`;
+      document.getElementById('slide-stage-tag').textContent = slide.stage;
+      document.getElementById('slide-canvas').innerHTML = slide.html;
+      document.getElementById('slide-footer-page').textContent = `0${currentSlideIdx + 1} / 0${total}`;
+      document.getElementById('slide-speaker-notes').textContent = slide.notes;
+    }
+
+    function prevSlide() {
+      if (!generatedSlides.length) return;
+      currentSlideIdx = (currentSlideIdx - 1 + generatedSlides.length) % generatedSlides.length;
+      renderCurrentSlide();
+    }
+
+    function nextSlide() {
+      if (!generatedSlides.length) return;
+      currentSlideIdx = (currentSlideIdx + 1) % generatedSlides.length;
+      renderCurrentSlide();
+    }
+
+    function buildSlideDeckPlainText() {
+      const topic = document.getElementById('t6-topic').value.trim();
+      return [
+        `【華語教學簡報與教師講稿｜${topic}】`,
+        '',
+        ...generatedSlides.map((s) => `----------------------------------------\n${s.plain}\n${s.notes}`),
+      ].join('\n');
+    }
+
+    function copyFullSlideDeck() {
+      copyPlainText(buildSlideDeckPlainText(), '已複製全份 5 頁簡報大綱與教師講稿');
+    }
+
+    function downloadSlideDeckTxt() {
+      downloadTxtFile(buildSlideDeckPlainText(), '華語教學簡報與講稿.txt');
+    }
+
+    // ==================== 工具 07：【自創 B】漢字部件拆解與字源記憶助手 ====================
+    const CHAR_DICT = {
+      休: {
+        pinyin: 'xiū',
+        structure: '左右結構（會意字）',
+        semantic: '亻（人部，表人物動作）',
+        phonetic: '木（樹木，表樹蔭環境）',
+        story: '甲骨文與金文像「一個人倚靠在樹木旁遮陽歇息」，古人在農忙或趕路時靠著大樹乘涼，因此引申為「休息、停止」之意。',
+        mnemonic: '記憶口訣：一個人（亻）靠在樹（木）下乘涼，就是「休」息。',
+      },
+      明: {
+        pinyin: 'míng',
+        structure: '左右結構（會意字）',
+        semantic: '日（太陽，白晝光明）',
+        phonetic: '月（月亮，夜晚光明）',
+        story: '左邊是白天的太陽（日），右邊是夜晚的月亮（月），日月交輝照亮大地，合起來表示「明亮、清楚、明白」。',
+        mnemonic: '記憶口訣：太陽（日）加月亮（月）一起發光，世界就一片「明」亮。',
+      },
+      好: {
+        pinyin: 'hǎo / hào',
+        structure: '左右結構（會意字）',
+        semantic: '女（母親／女子）',
+        phonetic: '子（孩子／嬰兒）',
+        story: '古文字像母親雙手懷抱著剛出生的孩子，畫面溫馨圓滿，古人認為母子平安相伴是人生最美好的事，故引申為「美好、友好」。',
+        mnemonic: '記憶口訣：媽媽（女）抱著寶寶（子），畫面真美「好」。',
+      },
+      聽: {
+        pinyin: 'tīng',
+        structure: '左右結構（形聲兼會意）',
+        semantic: '耳（耳朵，聽覺器官）＋ 心（用心專注）',
+        phonetic: '𡈼（tǐng，提示讀音）',
+        story: '正體字「聽」蘊含極深的華人溝通智慧：左上方有「耳」朵，右下方有「十目」觀察與一顆「心」。真正的傾聽不只用耳朵，更要用眼睛看、用心體會。',
+        mnemonic: '記憶口訣：用「耳」朵聽、用眼睛看、更要用「心」感受，才是真正的「聽」。',
+      },
+      謝: {
+        pinyin: 'xiè',
+        structure: '左中右結構（形聲字）',
+        semantic: '言（言部，表言語表達）',
+        phonetic: '射（shè，提示讀音）',
+        story: '左邊是「言」字旁，表示用語言向對方表達心意；右邊「射」提示讀音。古人禮節周到，受人幫助時必以誠懇言語致意，即為「感謝」。',
+        mnemonic: '記憶口訣：用真誠的言語（言）向對方致意，就是感「謝」。',
+      },
+      想: {
+        pinyin: 'xiǎng',
+        structure: '上下結構（形聲字）',
+        semantic: '心（心部，表心理思維活動）',
+        phonetic: '相（xiāng，提示讀音並兼表心中浮現影像）',
+        story: '上方「相」既提示讀音，也有「觀察、影像」之意；下方「心」表示大腦與心靈活動。在心中浮現某人或某事的畫面，就是「思念、思考、想要」。',
+        mnemonic: '記憶口訣：把對方的樣子（相）放在「心」裡，就是「想」念。',
+      },
+    };
+
+    function setCharPreset(ch) {
+      document.getElementById('t7-char-input').value = ch;
+      analyzeCharacters();
+    }
+
+    function analyzeCharacters() {
+      const raw = document.getElementById('t7-char-input').value;
+      const chars = Array.from(new Set(raw.match(/[\u4e00-\u9fff]/g) || []));
+      const container = document.getElementById('t7-cards-container');
+
+      if (chars.length === 0) {
+        container.innerHTML = `<div class="col-span-full bg-xuan-50 border border-xuan-300 rounded-xl p-8 text-center text-sm text-ink-500">請在上方輸入 1～4 個正體漢字，或點擊「休、明、好、聽、謝、想」查看拆解示範。</div>`;
+        return;
+      }
+
+      container.innerHTML = chars
+        .map((ch) => {
+          const info = CHAR_DICT[ch] || {
+            pinyin: '漢語拼音標註',
+            structure: '合體字結構（建議引導學生觀察偏旁位置）',
+            semantic: '形旁義符（提示該字所屬的語意範疇，如水、木、心、言、手等）',
+            phonetic: '聲旁部件（提示該字的古今讀音線索）',
+            story: `引導學生先找出「${ch}」字中最熟悉的基礎偏旁，將複雜筆畫拆解為 2～3 個已學過的部件組合，建立部件遷移能力。`,
+            mnemonic: `記憶口訣：先認形旁猜意思，再看聲旁記讀音，把「${ch}」拆成部件更好記！`,
+          };
+
+          return `
+            <article class="bg-xuan-50 scroll-card border border-xuan-300 rounded-xl p-6 space-y-4">
+              <div class="flex items-center gap-4 pb-3 border-b border-xuan-200">
+                <div class="w-16 h-16 shrink-0 rounded-xl bg-white border-2 border-vermilion-600/40 flex items-center justify-center font-serif text-4xl font-bold text-ink-900 shadow-2xs">
+                  ${ch}
+                </div>
+                <div>
+                  <span class="text-xs font-medium px-2 py-0.5 rounded-xs bg-celadon-50 text-celadon-700 border border-celadon-600/20">${info.structure}</span>
+                  <h3 class="font-serif text-xl font-bold text-ink-900 mt-1">${ch}（${info.pinyin}）</h3>
+                </div>
+              </div>
+              <div class="space-y-2 text-sm text-ink-800">
+                <p><strong class="text-celadon-700">形旁（表意線索）：</strong>${info.semantic}</p>
+                <p><strong class="text-celadon-700">聲旁／另一部件：</strong>${info.phonetic}</p>
+                <p class="leading-relaxed pt-1"><strong class="text-ink-900">字源演變故事：</strong>${info.story}</p>
+              </div>
+              <div class="p-3 rounded-r-lg border-l-3 border-vermilion-600 bg-vermilion-50/70 text-xs sm:text-sm text-vermilion-700 font-medium">
+                ${info.mnemonic}
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+    }
+
+    function copyCharAnalysis() {
+      const text = document.getElementById('t7-cards-container').innerText;
+      copyPlainText(text, '已複製漢字部件拆解與字源解析卡');
+    }
+
+    function downloadCharAnalysisTxt() {
+      const text = document.getElementById('t7-cards-container').innerText;
+      downloadTxtFile(text, '漢字部件拆解字源卡.txt');
+    }
+
+    // ==================== 工具 08：【自創 C】台灣日常語用與情境對話教練 ====================
+    const PRAGMATICS_DATA = {
+      refusal: {
+        title: '委婉拒絕與弦外之音（「我再看看／改天再約」）',
+        textbook: [
+          '<strong>店員：</strong>這件外套很適合你，要不要買？',
+          '<strong>學生（生硬直譯）：</strong>不要，太貴了，我不喜歡。',
+          '<strong>朋友：</strong>這週六要不要一起去爬山？',
+          '<strong>學生（生硬直譯）：</strong>我不想去，我很累。',
+        ],
+        natural: [
+          '<strong>店員：</strong>這件外套很適合你喔，要不要帶一件？',
+          '<strong>台灣道地應答：</strong>謝謝，<strong>我先再看看好了</strong>，有需要再叫你！',
+          '<strong>朋友：</strong>這週六要不要一起去爬山？',
+          '<strong>台灣道地應答：</strong>這週六我剛好有點事，<strong>改天再約</strong>好不好？',
+        ],
+        notes: [
+          '1. <strong>保留面子的拒絕策略：</strong>在台灣社交文化中，直接說「不要、太貴、不想去」容易顯得冷漠或傷和氣；常用「我再看看／我考慮一下／改天再約」作為緩衝。',
+          '2. <strong>聽懂對方的弦外之音：</strong>當台灣朋友說「改天吃飯」或「我再想想」卻沒有訂下具體日期時，通常代表禮貌性結束話題或委婉婉拒，不必強求確認時間。',
+        ],
+        roleplay: '請兩位學生扮演「服飾店店員與顧客」：店員熱情推銷兩件衣服，顧客需用「不好意思、我再看看、先不用」等委婉語氣禮貌離開。',
+      },
+      particles: {
+        title: '句末語氣詞溫度差（「啦、喔、嘛、耶」語氣辨析）',
+        textbook: [
+          '<strong>甲：</strong>快一點，要遲到了。',
+          '<strong>乙：</strong>我知道。',
+          '<strong>甲：</strong>這家店的珍珠奶茶很好喝。',
+          '<strong>乙：</strong>真的嗎？我不知道。',
+        ],
+        natural: [
+          '<strong>甲：</strong>快一點<strong>啦</strong>，要遲到<strong>喔</strong>！',
+          '<strong>乙：</strong>我知道<strong>啦</strong>，馬上就好！',
+          '<strong>甲：</strong>這家店的珍珠奶茶超好喝<strong>耶</strong>！',
+          '<strong>乙：</strong>真的<strong>喔</strong>？那我也要點一杯<strong>嘛</strong>！',
+        ],
+        notes: [
+          '1. <strong>「喔 / 哦 (o)」：</strong>放在提醒句尾（如「要遲到喔」「小心燙喔」），能把命令語氣軟化成親切提醒；用來回應時表示恍然大悟（「真的喔？」）。',
+          '2. <strong>「啦 (la)」與「耶 (ye)」：</strong>「啦」帶有催促或熟人之間的輕鬆感；「耶」則表達驚喜、讚嘆或發現新資訊的開心語氣。',
+        ],
+        roleplay: '讓學生先用「不加語氣詞」冷靜念一遍對話，再加入「啦、喔、耶」重念一次，體會情緒溫度與親疏距離的變化。',
+      },
+      convenience: {
+        title: '台灣超商結帳與手搖飲點餐道地應答',
+        textbook: [
+          '<strong>店員：</strong>請問需要塑膠袋嗎？需要統一編號嗎？',
+          '<strong>學生：</strong>我不需要塑膠袋，我也沒有統一編號。',
+          '<strong>飲料店員：</strong>請問甜度冰塊怎麼調整？',
+          '<strong>學生：</strong>我要百分之三十的糖和很少的冰。',
+        ],
+        natural: [
+          '<strong>超商店員：</strong>需要袋子嗎？載具或統編有嗎？',
+          '<strong>台灣道地應答：</strong><strong>不用袋子，刷載具就好</strong>，謝謝！',
+          '<strong>飲料店員：</strong>甜度冰塊怎麼調？',
+          '<strong>台灣道地應答：</strong><strong>微糖微冰</strong>（或「無糖去冰」），謝謝！',
+        ],
+        notes: [
+          '1. <strong>高頻超商生活詞彙：</strong>台灣超商結帳常連問「會員、載具（電子發票條碼）、統編、袋子」，學會簡短回答「不用、刷載具」能大幅降低結帳緊張感。',
+          '2. <strong>手搖飲甜度冰塊固定語塊：</strong>無糖、微糖（三分）、半糖（五分）、少糖（七分）；去冰、微冰、少冰、正常冰。',
+        ],
+        roleplay: '設定「超商快速結帳挑戰」：老師當店員連問三個問題（要加熱嗎？要袋子嗎？有會員或載具嗎？），學生需在 5 秒內自然應答。',
+      },
+      compliment: {
+        title: '面對稱讚與客套回應（「哪裡哪裡／不會啦」）',
+        textbook: [
+          '<strong>台灣朋友：</strong>你的中文說得真好！',
+          '<strong>學生（西式直接接受）：</strong>謝謝，我也覺得我的中文很好。',
+          '<strong>台灣朋友：</strong>謝謝你今天幫我這麼大的忙！',
+          '<strong>學生：</strong>不客氣，這是我應該做的。',
+        ],
+        natural: [
+          '<strong>台灣朋友：</strong>你的中文說得真好，幾乎沒有口音耶！',
+          '<strong>台灣道地應答：</strong><strong>哪裡哪裡，還差得遠呢</strong>，還要跟你多學習！',
+          '<strong>台灣朋友：</strong>今天真的太麻煩你了，謝謝！',
+          '<strong>台灣道地應答：</strong><strong>不會不會，小事一樁</strong>，別這麼客氣！',
+        ],
+        notes: [
+          '1. <strong>謙遜原則（Modesty Maxim）：</strong>華人文化面對稱讚時，習慣先用「哪裡哪裡／沒有啦／還好啦」適度謙讓，再表達感謝，直接說「對，我很厲害」容易被誤認為驕傲。',
+          '2. <strong>「不會／不會啦」的萬用功能：</strong>在台灣日常口語中，回應「謝謝」或「不好意思」時，「不會啦」比教科書的「不客氣」更自然親切。',
+        ],
+        roleplay: '兩兩一組互相稱讚對方的「中文發音、穿搭或字寫得漂亮」，練習用「哪裡哪裡／沒有啦」自然接話。',
+      },
+    };
+
+    function renderPragmatics() {
+      const key = document.getElementById('t8-topic').value;
+      const level = document.getElementById('t8-level').value;
+      const data = PRAGMATICS_DATA[key];
+
+      const levelHint =
+        level === 'basic'
+          ? '<p class="text-xs text-vermilion-600 bg-vermilion-50 px-2.5 py-1 rounded-md">基礎班提示：帶讀時請標註聲調並放慢語速，重點掌握粗體關鍵語塊。</p>'
+          : '<p class="text-xs text-celadon-700 bg-celadon-50 px-2.5 py-1 rounded-md">進階班提示：鼓勵學生留意語調起伏與語氣詞的連音現象。</p>';
+
+      document.getElementById('t8-textbook').innerHTML = data.textbook.map((l) => `<p>${l}</p>`).join('');
+      document.getElementById('t8-natural').innerHTML = levelHint + data.natural.map((l) => `<p>${l}</p>`).join('');
+      document.getElementById('t8-notes').innerHTML = data.notes.map((l) => `<p>${l}</p>`).join('');
+      document.getElementById('t8-roleplay').innerHTML = `<p>${data.roleplay}</p>`;
+    }
+
+    function buildPragmaticsPlainText() {
+      const key = document.getElementById('t8-topic').value;
+      const data = PRAGMATICS_DATA[key];
+      const strip = (s) => s.replace(/<[^>]+>/g, '');
+
+      return [
+        `【台灣日常語用與情境對話講義｜${data.title}】`,
+        '',
+        '【一、傳統課本標準句】',
+        ...data.textbook.map(strip),
+        '',
+        '【二、台灣生活道地應答】',
+        ...data.natural.map(strip),
+        '',
+        '【三、語用文化解析】',
+        ...data.notes.map(strip),
+        '',
+        '【四、課堂角色扮演任務】',
+        data.roleplay,
+      ].join('\n');
+    }
+
+    function copyPragmatics() {
+      copyPlainText(buildPragmaticsPlainText(), '已複製台灣日常語用對照講義');
+    }
+
+    function downloadPragmaticsTxt() {
+      downloadTxtFile(buildPragmaticsPlainText(), '台灣日常語用教學講義.txt');
+    }
+
+    // ==================== 頁面初始化 ====================
+    document.addEventListener('DOMContentLoaded', () => {
+      updateT1Stats();
+      genTool2();
+      genTool3();
+      genTool4();
+      genTool5();
+      generateSlideDeck();
+      analyzeCharacters();
+      renderPragmatics();
+    });
+  </script>
+
+</body></html>
