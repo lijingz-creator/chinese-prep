@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>華語數位備課系統 | TCFL Digital Preparation Hub</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Noto Serif TC & Noto Sans TC & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        serif: ['"Noto Serif TC"', 'Georgia', 'serif'],
+                        sans: ['"Noto Sans TC"', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+                    },
+                    colors: {
+                        xuan: {
+                            50: '#FAF8F4',
+                            100: '#F6F2EA',
+                            200: '#ECE4D5',
+                            300: '#DDD1BC',
+                            400: '#C5B59B',
+                        },
+                        ink: {
+                            900: '#23201D',
+                            700: '#3E3934',
+                            500: '#686159',
+                            400: '#8C847A',
+                        },
+                        celadon: {
+                            50: '#F1F5F3',
+                            100: '#E2ECE8',
+                            600: '#3E6359',
+                            700: '#2F4D45',
+                            800: '#223A34',
+                        },
+                        vermilion: {
+                            50: '#FBF3F1',
+                            100: '#F6E4E0',
+                            600: '#B24A34',
+                            700: '#933926',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 宣紙細微纖維質感與書卷邊線 */
+        body {
+            background-color: #F6F2EA;
+            background-image:
+                radial-gradient(rgba(35, 32, 29, 0.03) 1px, transparent 0),
+                linear-gradient(to bottom, rgba(255, 255, 255, 0.35), rgba(236, 228, 213, 0.25));
+            background-size: 24px 24px, 100% 100%;
+        }
+
+        .scroll-frame {
+            box-shadow: 0 1px 2px rgba(35, 32, 29, 0.04), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+        }
+
+        .seal-stamp {
+            writing-mode: vertical-rl;
+            letter-spacing: 0.15em;
+        }
+    </style>
+</head>
+<body class="text-ink-900 font-sans antialiased min-h-screen flex flex-col selection:bg-celadon-100 selection:text-celadon-800">
+
+    <!-- 頂部書卷橫幅與快速下載操作列 -->
+    <header class="border-b border-xuan-300 bg-xuan-50/90 backdrop-blur-xs">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-8 sm:pb-10">
+            <!-- 頂部工具操作列（含一鍵下載 index.html 與連結管理） -->
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-xuan-200">
+                <div class="flex items-center gap-2 text-xs text-ink-500 tracking-widest uppercase">
+                    <span class="inline-block w-2 h-2 rotate-45 bg-vermilion-600"></span>
+                    <span>TCFL Digital Preparation Hub · 華語教學備課冊</span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="openConfigModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-xuan-100 hover:bg-xuan-200/80 text-ink-700 border border-xuan-300 transition-colors">
+                        <svg class="w-4 h-4 text-celadon-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path>
+                        </svg>
+                        <span>設定串接連結</span>
+                    </button>
+
+                    <button type="button" onclick="exportStandaloneHTML()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs sm:text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white shadow-xs transition-colors">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                        </svg>
+                        <span>下載 index.html</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 主標題與朱砂印章設計 -->
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-6">
+                <div class="flex items-start gap-4">
+                    <!-- 朱砂方印 -->
+                    <div aria-hidden="true" class="shrink-0 select-none border-2 border-vermilion-600 bg-vermilion-50 text-vermilion-600 font-serif font-bold text-xs px-1.5 py-2 rounded-xs leading-tight seal-stamp shadow-2xs">
+                        備課雅集
+                    </div>
+                    <div>
+                        <h1 class="font-serif text-2xl sm:text-4xl font-bold tracking-wider text-ink-900 mb-2.5">
+                            華語數位備課系統
+                        </h1>
+                        <p class="text-sm sm:text-base text-ink-500 max-w-2xl leading-relaxed">
+                            依循華語教學備課動線編排——自語料分級檢核、詞彙句型簡報，至課室交際任務與自創輔助工具，構築從容有序的數位備課案頭。
+                        </p>
+                    </div>
+                </div>
+
+                <!-- 連結綁定狀態提示 -->
+                <div id="link-status-badge" class="self-start md:self-end text-xs text-ink-500 bg-xuan-100 border border-xuan-300 px-3 py-1.5 rounded-lg">
+                    <!-- JS 動態更新 -->
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- 卷軸篩選與檢索列 -->
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 w-full">
+        <div class="bg-xuan-50 scroll-frame border border-xuan-300 rounded-xl p-3 sm:p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+            <!-- 備課階段篩選 -->
+            <div class="flex flex-wrap items-center gap-1.5 sm:gap-2" id="stage-filters">
+                <button type="button" data-stage="all" onclick="setStageFilter('all')" class="stage-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors bg-ink-900 text-xuan-50">
+                    全卷總覽 (8)
+                </button>
+                <button type="button" data-stage="stage1" onclick="setStageFilter('stage1')" class="stage-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors bg-xuan-100 text-ink-700 hover:bg-xuan-200">
+                    一、語料檢核
+                </button>
+                <button type="button" data-stage="stage2" onclick="setStageFilter('stage2')" class="stage-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors bg-xuan-100 text-ink-700 hover:bg-xuan-200">
+                    二、詞彙語法
+                </button>
+                <button type="button" data-stage="stage3" onclick="setStageFilter('stage3')" class="stage-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors bg-xuan-100 text-ink-700 hover:bg-xuan-200">
+                    三、視覺與交際
+                </button>
+                <button type="button" data-stage="stage4" onclick="setStageFilter('stage4')" class="stage-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors bg-xuan-100 text-vermilion-700 hover:bg-vermilion-100">
+                    四、自創工具 (3)
+                </button>
+            </div>
+
+            <!-- 關鍵字檢索框 -->
+            <div class="relative w-full lg:w-64">
+                <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-ink-400">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                    </svg>
+                </span>
+                <input type="text" id="search-input" oninput="renderStages()" placeholder="檢索工具或教學法..." class="w-full pl-9 pr-3 py-1.5 bg-white/80 border border-xuan-300 rounded-lg text-sm text-ink-900 placeholder-ink-400 focus:outline-none focus:border-celadon-600 focus:bg-white transition-colors">
+            </div>
+        </div>
+    </div>
+
+    <!-- 主內容區：四階段書卷備課目錄 -->
+    <main class="flex-grow max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full space-y-10" id="stages-container">
+        <!-- 由 JavaScript 依四個備課階段渲染 -->
+    </main>
+
+    <!-- 無檢索結果提示 -->
+    <div id="empty-state" class="hidden max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-12 w-full">
+        <div class="bg-xuan-50 border border-xuan-300 rounded-xl py-12 px-6 text-center">
+            <p class="font-serif text-lg text-ink-700 mb-2">案頭未檢得相符之備課工具</p>
+            <p class="text-sm text-ink-500 mb-4">請嘗試更換檢索關鍵字，或返回全卷總覽檢視所有項目。</p>
+            <button type="button" onclick="resetFilters()" class="px-4 py-2 rounded-lg text-sm font-medium bg-celadon-600 text-white hover:bg-celadon-700 transition-colors">
+                重設檢索條件
+            </button>
+        </div>
+    </div>
+
+    <!-- 匿名書卷頁尾 -->
+    <footer class="border-t border-xuan-300 bg-xuan-50/80 py-6 px-4 text-center text-xs text-ink-500">
+        <p class="font-serif tracking-wider text-ink-700 mb-1">華語數位備課系統 · Teaching Chinese as a Foreign Language Digital Preparation Hub</p>
+        <p>部署架構：GitHub Pages 靜態入口與工具集 ＆ Streamlit Cloud 語料分析應用</p>
+    </footer>
+
+    <!-- 單一工具快速綁定連結彈窗 -->
+    <div id="quick-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-ink-900/45 backdrop-blur-xs p-4">
+        <div class="bg-xuan-50 border border-xuan-300 rounded-xl shadow-xl max-w-md w-full p-6">
+            <div class="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-xuan-200">
+                <div>
+                    <span id="quick-badge" class="inline-block text-xs font-medium px-2 py-0.5 rounded-xs mb-1"></span>
+                    <h3 id="quick-title" class="font-serif text-lg font-bold text-ink-900"></h3>
+                </div>
+                <button type="button" onclick="closeQuickModal()" class="text-ink-400 hover:text-ink-700 p-1">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+            <p class="text-sm text-ink-700 mb-4 leading-relaxed">
+                此項目尚未設定外部網址。請貼上已部署於 <strong id="quick-platform" class="text-celadon-700"></strong> 的連結，儲存後即可開啟（亦可點上方「下載 index.html」永久保存設定）。
+            </p>
+            <div class="mb-5">
+                <label for="quick-url-input" class="block text-xs font-medium text-ink-700 mb-1.5">工具部署網址 (URL)</label>
+                <input type="url" id="quick-url-input" placeholder="https://..." class="w-full px-3.5 py-2 bg-white border border-xuan-300 rounded-lg text-sm text-ink-900 focus:outline-none focus:border-celadon-600">
+                <p id="quick-url-error" class="hidden text-xs text-vermilion-600 mt-1.5">請輸入以 http:// 或 https:// 開頭的有效網址</p>
+            </div>
+            <div class="flex items-center justify-end gap-2">
+                <button type="button" onclick="closeQuickModal()" class="px-4 py-2 rounded-lg text-sm text-ink-600 hover:bg-xuan-200/70 transition-colors">
+                    取消
+                </button>
+                <button type="button" onclick="saveQuickLink()" class="px-4 py-2 rounded-lg text-sm font-medium bg-celadon-600 hover:bg-celadon-700 text-white transition-colors">
+                    儲存並前往
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 全部串接連結設定與匯出彈窗 -->
+    <div id="config-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-ink-900/45 backdrop-blur-xs p-4">
+        <div class="bg-xuan-50 border border-xuan-300 rounded-xl shadow-xl max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 bg-xuan-100 border-b border-xuan-300 flex items-center justify-between">
+                <div>
+                    <h3 class="font-serif text-lg font-bold text-ink-900">串接工具網址管理與匯出</h3>
+                    <p class="text-xs text-ink-500 mt-0.5">填入 GitHub Pages 或 Streamlit Cloud 網址後，點擊「下載 index.html」即可取得可直接上傳的獨立首頁檔案。</p>
+                </div>
+                <button type="button" onclick="closeConfigModal()" class="text-ink-400 hover:text-ink-700 p-1">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="p-6 overflow-y-auto space-y-3.5 flex-grow" id="config-list">
+                <!-- JS 動態生成 8 個網址輸入框 -->
+            </div>
+
+            <div class="px-6 py-4 bg-xuan-100 border-t border-xuan-300 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <span class="text-xs text-ink-500">匯出之檔案已移除所有個人身分資訊，符合匿名部署規範。</span>
+                <div class="flex items-center gap-2 w-full sm:w-auto justify-end">
+                    <button type="button" onclick="saveConfigOnly()" class="px-4 py-2 rounded-lg text-sm font-medium bg-white border border-xuan-300 text-ink-700 hover:bg-xuan-200/60 transition-colors">
+                        暫存設定
+                    </button>
+                    <button type="button" onclick="exportStandaloneHTML()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-vermilion-600 hover:bg-vermilion-700 text-white transition-colors">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                        </svg>
+                        <span>下載完整 index.html</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 底部輕量提示條 -->
+    <div id="toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 bg-ink-900 text-xuan-50 text-xs sm:text-sm px-4 py-2.5 rounded-lg shadow-lg border border-ink-700">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span id="toast-text">已完成操作</span>
+    </div>
+
+    <script>
+        // 備課四階段定義
+        const STAGES = [
+            {
+                id: 'stage1',
+                roman: '卷一',
+                title: '一、語料檢核與難度評估',
+                subtitle: '備課起手式：先確認文本詞彙等級與學習者可理解度（i+1）'
+            },
+            {
+                id: 'stage2',
+                roman: '卷二',
+                title: '二、詞彙與語法簡報設計',
+                subtitle: '核心語言點拆解：建立音形義連結與情境化句型操練'
+            },
+            {
+                id: 'stage3',
+                roman: '卷三',
+                title: '三、視覺表徵與課室交際',
+                subtitle: '多模態輔助與任務驅動：從視覺理解推進至真實雙向溝通'
+            },
+            {
+                id: 'stage4',
+                roman: '卷四',
+                title: '四、自創教學輔助工具',
+                subtitle: '針對華語教學現場痛點自主研發，縮短備課與課室引導落差'
+            }
+        ];
+
+        // 8 項獨立備課工具資料（第 01 項已內建國教院連結，第 06 項為自創直接生成教學簡報工具）
+        const DEFAULT_TOOLS = [
+            {
+                id: 'tool-01',
+                num: '01',
+                stage: 'stage1',
+                badge: '基礎必備 · 語料比對',
+                isCustom: false,
+                platform: '國教院線上資料庫',
+                title: '教材與 TBCL 等級比對資料庫',
+                description: '串接國家教育研究院華語文詞彙分級檢核系統，貼上課文或對話即可分析詞彙等級分布與超綱生詞比例。',
+                pedagogy: '檢核重點：控管生詞密度，確保閱讀與聽力輸入符合學生現有程度。',
+                url: 'https://coct.naer.edu.tw/edit.jsp'
+            },
+            {
+                id: 'tool-02',
+                num: '02',
+                stage: 'stage2',
+                badge: '基礎必備 · 詞彙教學',
+                isCustom: false,
+                platform: 'GitHub HTML 工具',
+                title: '生詞簡報製作提示詞生成器',
+                description: '輸入目標生詞、詞性與學生程度，自動生成包含漢語拼音、常見搭配詞（Collocation）、情境例句及投影片版面結構的指令。',
+                pedagogy: '教學邏輯：音、形、義三維結合，以語塊搭配取代孤立單字背誦。',
+                url: ''
+            },
+            {
+                id: 'tool-03',
+                num: '03',
+                stage: 'stage2',
+                badge: '基礎必備 · 語法教學',
+                isCustom: false,
+                platform: 'GitHub HTML 工具',
+                title: '語法點簡報製作提示詞生成器',
+                description: '針對華語重點句型（如把字句、結果補語、離合詞），產出情境導入、結構公式、常見偏誤對比與階梯式練習的簡報架構。',
+                pedagogy: '教學邏輯：依循 PPP 教學節奏（情境呈現 → 機械與意義練習 → 自由產出）。',
+                url: ''
+            },
+            {
+                id: 'tool-04',
+                num: '04',
+                stage: 'stage3',
+                badge: '基礎必備 · 多模態視覺',
+                isCustom: false,
+                platform: 'GitHub HTML 工具',
+                title: '生詞示意表徵圖／影片生成器',
+                description: '針對抽象詞彙、方向介詞或動態動詞，轉化為「無文字干擾、單一視覺焦點」的 AI 繪圖與短片生成提示詞。',
+                pedagogy: '教學邏輯：雙重編碼理論（Dual Coding），以直觀圖像降低母語翻譯依賴。',
+                url: ''
+            },
+            {
+                id: 'tool-05',
+                num: '05',
+                stage: 'stage3',
+                badge: '基礎必備 · 任務活動',
+                isCustom: false,
+                platform: 'GitHub HTML 工具',
+                title: 'Information Gap 資訊差工作單生成器',
+                description: '設定生活交際情境（問路、點餐、租屋看房、安排行程），一鍵產出 Student A 與 Student B 資訊互補的雙向口說任務單。',
+                pedagogy: '教學邏輯：溝通式教學法（CLT），創造真實資訊缺口以驅動學生開口提問。',
+                url: ''
+            },
+            {
+                id: 'tool-06',
+                num: '06',
+                stage: 'stage4',
+                badge: '自創工具 A · 簡報直出',
+                isCustom: true,
+                platform: 'GitHub HTML 獨立應用',
+                title: '華語教學簡報即時生成器',
+                description: '突破傳統僅產出文字提示詞的限制——輸入單元主題、程度與目標生詞／語法後，直接在網頁生成可逐頁預覽、切換與複製講稿的課堂教學簡報。',
+                pedagogy: '解決痛點：省去老師反覆複製貼上與排版之苦，內建「暖身導入→拆解講解→偏誤提醒→課堂練習」投影片節奏。',
+                url: ''
+            },
+            {
+                id: 'tool-07',
+                num: '07',
+                stage: 'stage4',
+                badge: '自創工具 B · 漢字／文化攻防',
+                isCustom: true,
+                platform: 'GitHub HTML 獨立應用',
+                title: '自創華語教學輔助工具 B',
+                description: '聚焦 L2 學習者在漢字部件認讀或台灣日常語用文化上的真實卡關點，將艱深字源或潛台詞轉化為課堂可直接使用的互動引導素材。',
+                pedagogy: '解決痛點：針對非漢字圈認讀困難與課本／真實語境落差提供即時教學支架。',
+                url: ''
+            },
+            {
+                id: 'tool-08',
+                num: '08',
+                stage: 'stage4',
+                badge: '進階擴充 C · 語料分析',
+                isCustom: true,
+                platform: 'Streamlit Cloud Python',
+                title: '進階華語備課語料與測驗工具',
+                description: '運用 Python 處理真實中文語料，支援文本難度改寫、生難詞彙自動標註與閱讀理解練習題生成，減輕差異化教材編寫負擔。',
+                pedagogy: '解決痛點：協助老師快速將真實新聞或生活短文轉化為適合班級程度的分級補充教材。',
+                url: ''
+            }
+        ];
+
+        const STORAGE_KEY = 'tcfl_literary_hub_urls_v2';
+        let toolsData = [];
+        let activeStage = 'all';
+        let activeQuickId = null;
+
+        function initTools() {
+            let saved = {};
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) saved = JSON.parse(raw);
+            } catch (e) {
+                // 忽略無痕模式儲存限制
+            }
+            toolsData = DEFAULT_TOOLS.map(item => ({
+                ...item,
+                url: item.url || saved[item.id] || ''
+            }));
+        }
+
+        function persistToStorage() {
+            const map = {};
+            toolsData.forEach(t => {
+                if (t.url) map[t.id] = t.url;
+            });
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+            } catch (e) {}
+        }
+
+        function isValidUrl(url) {
+            return typeof url === 'string' && /^https?:\/\/.+/i.test(url.trim());
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/"/g, '&quot;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+        }
+
+        function setStageFilter(stageId) {
+            activeStage = stageId;
+            document.querySelectorAll('.stage-btn').forEach(btn => {
+                const isSelected = btn.getAttribute('data-stage') === stageId;
+                btn.classList.remove('bg-ink-900', 'text-xuan-50', 'bg-xuan-100', 'text-ink-700', 'text-vermilion-700');
+                if (isSelected) {
+                    btn.classList.add('bg-ink-900', 'text-xuan-50');
+                } else {
+                    btn.classList.add('bg-xuan-100');
+                    if (btn.getAttribute('data-stage') === 'stage4') {
+                        btn.classList.add('text-vermilion-700');
+                    } else {
+                        btn.classList.add('text-ink-700');
+                    }
+                }
+            });
+            renderStages();
+        }
+
+        function resetFilters() {
+            document.getElementById('search-input').value = '';
+            setStageFilter('all');
+        }
+
+        function renderStages() {
+            const container = document.getElementById('stages-container');
+            const emptyState = document.getElementById('empty-state');
+            const keyword = document.getElementById('search-input').value.trim().toLowerCase();
+
+            // 更新頂部已綁定網址數量
+            const linkedCount = toolsData.filter(t => isValidUrl(t.url)).length;
+            document.getElementById('link-status-badge').textContent = `已串接網址：${linkedCount} / ${toolsData.length} 項`;
+
+            let totalVisible = 0;
+            const htmlParts = [];
+
+            STAGES.forEach(stage => {
+                if (activeStage !== 'all' && activeStage !== stage.id) return;
+
+                const stageTools = toolsData.filter(tool => {
+                    if (tool.stage !== stage.id) return false;
+                    if (!keyword) return true;
+                    const text = `${tool.title} ${tool.description} ${tool.pedagogy} ${tool.badge} ${tool.platform}`.toLowerCase();
+                    return text.includes(keyword);
+                });
+
+                if (stageTools.length === 0) return;
+                totalVisible += stageTools.length;
+
+                const cardsHtml = stageTools.map(tool => {
+                    const hasUrl = isValidUrl(tool.url);
+                    const accentBorder = tool.isCustom ? 'border-vermilion-600/40 hover:border-vermilion-600' : 'border-xuan-300 hover:border-celadon-600';
+                    const badgeStyle = tool.isCustom
+                        ? 'bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25'
+                        : 'bg-celadon-50 text-celadon-700 border border-celadon-600/20';
+                    const noteStyle = tool.isCustom
+                        ? 'border-vermilion-600 bg-vermilion-50/50 text-ink-700'
+                        : 'border-celadon-600 bg-xuan-100/80 text-ink-700';
+                    const btnStyle = tool.isCustom
+                        ? 'bg-vermilion-600 hover:bg-vermilion-700 text-white'
+                        : 'bg-celadon-600 hover:bg-celadon-700 text-white';
+
+                    return `
+                        <article class="bg-xuan-50 scroll-frame border ${accentBorder} rounded-xl p-5 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+                            <div>
+                                <!-- 編號與標籤 -->
+                                <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-xuan-200">
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-serif text-sm font-bold text-ink-400">No.${tool.num}</span>
+                                        <span class="text-xs font-medium px-2 py-0.5 rounded-xs ${badgeStyle}">
+                                            ${tool.badge}
+                                        </span>
+                                    </div>
+                                    <span class="text-[11px] text-ink-400 font-sans">${tool.platform}</span>
+                                </div>
+
+                                <!-- 工具標題 -->
+                                <h3 class="font-serif text-lg font-bold text-ink-900 mb-2 leading-snug">
+                                    ${tool.title}
+                                </h3>
+
+                                <!-- 工具說明 -->
+                                <p class="text-sm text-ink-700 leading-relaxed mb-4">
+                                    ${tool.description}
+                                </p>
+                            </div>
+
+                            <div>
+                                <!-- 教學設計札記 -->
+                                <div class="text-xs leading-relaxed px-3 py-2 rounded-r-md border-l-2 ${noteStyle} mb-4">
+                                    ${tool.pedagogy}
+                                </div>
+
+                                <!-- 啟動連結或綁定按鈕 -->
+                                <div class="flex items-center gap-2">
+                                    ${hasUrl
+                                        ? `<a href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" class="flex-grow inline-flex items-center justify-center gap-1.5 py-2 px-4 rounded-lg text-sm font-medium ${btnStyle} transition-colors">
+                                            <span>進入工具</span>
+                                            <span aria-hidden="true">↗</span>
+                                           </a>
+                                           <button type="button" onclick="openQuickModal('${tool.id}')" title="修改此工具網址" class="p-2 rounded-lg border border-xuan-300 bg-xuan-100 hover:bg-xuan-200 text-ink-600 transition-colors">
+                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path>
+                                            </svg>
+                                           </button>`
+                                        : `<button type="button" onclick="openQuickModal('${tool.id}')" class="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 rounded-lg text-sm font-medium ${btnStyle} transition-colors">
+                                            <span>綁定網址並開啟</span>
+                                            <span aria-hidden="true">→</span>
+                                           </button>`
+                                    }
+                                </div>
+                            </div>
+                        </article>
+                    `;
+                }).join('');
+
+                // 依據該階段工具數量調整欄數，維持視覺平衡
+                const gridCols = stageTools.length === 1
+                    ? 'grid-cols-1'
+                    : stageTools.length === 2
+                        ? 'grid-cols-1 md:grid-cols-2'
+                        : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3';
+
+                htmlParts.push(`
+                    <section class="space-y-4">
+                        <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2.5 border-b border-xuan-300">
+                            <div class="flex items-center gap-2.5">
+                                <span class="font-serif text-xs font-semibold px-2 py-0.5 rounded-xs bg-xuan-200 text-ink-700">${stage.roman}</span>
+                                <h2 class="font-serif text-xl font-bold text-ink-900 tracking-wide">${stage.title}</h2>
+                            </div>
+                            <p class="text-xs sm:text-sm text-ink-500">${stage.subtitle}</p>
+                        </div>
+                        <div class="grid ${gridCols} gap-5">
+                            ${cardsHtml}
+                        </div>
+                    </section>
+                `);
+            });
+
+            if (totalVisible === 0) {
+                container.innerHTML = '';
+                emptyState.classList.remove('hidden');
+            } else {
+                emptyState.classList.add('hidden');
+                container.innerHTML = htmlParts.join('');
+            }
+        }
+
+        // 開啟單一工具網址綁定彈窗
+        function openQuickModal(toolId) {
+            const tool = toolsData.find(t => t.id === toolId);
+            if (!tool) return;
+            activeQuickId = toolId;
+
+            const badge = document.getElementById('quick-badge');
+            badge.textContent = `No.${tool.num} · ${tool.badge}`;
+            badge.className = tool.isCustom
+                ? 'inline-block text-xs font-medium px-2 py-0.5 rounded-xs mb-1 bg-vermilion-50 text-vermilion-700 border border-vermilion-600/25'
+                : 'inline-block text-xs font-medium px-2 py-0.5 rounded-xs mb-1 bg-celadon-50 text-celadon-700 border border-celadon-600/20';
+
+            document.getElementById('quick-title').textContent = tool.title;
+            document.getElementById('quick-platform').textContent = tool.platform;
+
+            const input = document.getElementById('quick-url-input');
+            input.value = tool.url || '';
+            document.getElementById('quick-url-error').classList.add('hidden');
+
+            const modal = document.getElementById('quick-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => input.focus(), 40);
+        }
+
+        function closeQuickModal() {
+            const modal = document.getElementById('quick-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            activeQuickId = null;
+        }
+
+        function saveQuickLink() {
+            if (!activeQuickId) return;
+            const val = document.getElementById('quick-url-input').value.trim();
+            if (!isValidUrl(val)) {
+                document.getElementById('quick-url-error').classList.remove('hidden');
+                return;
+            }
+            const tool = toolsData.find(t => t.id === activeQuickId);
+            if (tool) {
+                tool.url = val;
+                persistToStorage();
+                renderStages();
+                closeQuickModal();
+                showToast(`已更新「${tool.title}」連結`);
+                window.open(val, '_blank', 'noopener,noreferrer');
+            }
+        }
+
+        // 開啟全部 8 項工具連結管理彈窗
+        function openConfigModal() {
+            const list = document.getElementById('config-list');
+            list.innerHTML = toolsData.map(tool => `
+                <div class="bg-white/90 border border-xuan-300 rounded-lg p-3.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <div class="flex items-center gap-2">
+                            <span class="font-serif text-xs font-bold text-ink-500">No.${tool.num}</span>
+                            <span class="font-serif text-sm font-bold text-ink-900">${tool.title}</span>
+                        </div>
+                        <span class="text-xs text-ink-500">${tool.platform}</span>
+                    </div>
+                    <input type="url" id="cfg-url-${tool.id}" value="${escapeHtml(tool.url)}" placeholder="https://..." class="w-full px-3 py-1.5 bg-xuan-50 border border-xuan-300 rounded-md text-sm text-ink-900 focus:outline-none focus:border-celadon-600 focus:bg-white">
+                </div>
+            `).join('');
+
+            const modal = document.getElementById('config-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeConfigModal() {
+            const modal = document.getElementById('config-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function applyConfigInputs() {
+            toolsData.forEach(tool => {
+                const input = document.getElementById(`cfg-url-${tool.id}`);
+                if (input) {
+                    tool.url = input.value.trim();
+                }
+            });
+            persistToStorage();
+            renderStages();
+        }
+
+        function saveConfigOnly() {
+            applyConfigInputs();
+            closeConfigModal();
+            showToast('已暫存所有工具連結');
+        }
+
+        // 一鍵下載獨立 index.html 檔案（可直接上傳至 GitHub Pages）
+        function exportStandaloneHTML() {
+            // 若設定視窗開啟中，先同步輸入框的最新網址
+            const configModal = document.getElementById('config-modal');
+            if (!configModal.classList.contains('hidden')) {
+                applyConfigInputs();
+            }
+
+            const serializedTools = JSON.stringify(toolsData, null, 12);
+            let fullHtml = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+
+            // 將最新 toolsData 寫入原始碼的 DEFAULT_TOOLS 中
+            fullHtml = fullHtml.replace(
+                /const DEFAULT_TOOLS = \[[\s\S]*?\n        \];/,
+                `const DEFAULT_TOOLS = ${serializedTools};`
+            );
+
+            // 清空動態渲染容器，確保下載的檔案開啟時由 JS 乾淨初始化
+            fullHtml = fullHtml.replace(
+                /(<main[^>]*id="stages-container"[^>]*>)[\s\S]*?(<\/main>)/,
+                '$1\n        <!-- 由 JavaScript 依四個備課階段渲染 -->\n    $2'
+            );
+
+            // 確保所有彈窗在匯出檔案中維持關閉狀態
+            fullHtml = fullHtml.replace(
+                /(id="(?:quick|config)-modal" class="fixed inset-0 z-50 )flex/g,
+                '$1hidden'
+            );
+
+            const blob = new Blob([fullHtml], { type: 'text/html;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'index.html';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            if (!configModal.classList.contains('hidden')) {
+                closeConfigModal();
+            }
+            showToast('已開始下載 index.html，可直接上傳至 GitHub Pages');
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-text').textContent = message;
+            toast.classList.remove('hidden');
+            toast.classList.add('flex');
+            setTimeout(() => {
+                toast.classList.add('hidden');
+                toast.classList.remove('flex');
+            }, 3200);
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initTools();
+            renderStages();
+        });
+    </script>
+</body>
+</html>
